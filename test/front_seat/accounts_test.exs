@@ -74,6 +74,58 @@ defmodule FrontSeat.AccountsTest do
     end
   end
 
+  describe "subscription start window" do
+    setup do
+      organization_fixture()
+      %{admin_scope: user_scope_fixture(admin_fixture())}
+    end
+
+    test "get_subscription_start_window/0 defaults to nil" do
+      assert Accounts.get_subscription_start_window() == nil
+    end
+
+    test "get_subscription_start_window/0 tolerates a missing organization row" do
+      Repo.delete_all(Organization)
+      assert Accounts.get_subscription_start_window() == nil
+    end
+
+    test "update_subscription_start_window/2 persists and reads back the time", %{
+      admin_scope: scope
+    } do
+      assert {:ok, org} =
+               Accounts.update_subscription_start_window(scope, %{start_window_at: "09:00"})
+
+      assert org.settings["subscription_start_window_at"] == "09:00:00"
+      assert Accounts.get_subscription_start_window() == ~T[09:00:00]
+    end
+
+    test "a nil value clears the stored time", %{admin_scope: scope} do
+      {:ok, _} = Accounts.update_subscription_start_window(scope, %{start_window_at: "09:00"})
+
+      assert {:ok, org} =
+               Accounts.update_subscription_start_window(scope, %{start_window_at: nil})
+
+      refute Map.has_key?(org.settings, "subscription_start_window_at")
+      assert Accounts.get_subscription_start_window() == nil
+    end
+
+    test "does not clobber setup_done or other settings", %{admin_scope: scope} do
+      {:ok, _} = Accounts.complete_setup()
+
+      assert {:ok, org} =
+               Accounts.update_subscription_start_window(scope, %{start_window_at: "09:00"})
+
+      assert org.settings["setup_done"] == true
+    end
+
+    test "refuses a non-admin scope" do
+      member_scope = user_scope_fixture(user_fixture())
+
+      assert {:error, :unauthorized} =
+               Accounts.update_subscription_start_window(member_scope, %{start_window_at: "09:00"})
+    end
+  end
+
   describe "org env store" do
     setup do
       organization_fixture()

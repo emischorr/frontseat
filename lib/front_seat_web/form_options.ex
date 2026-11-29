@@ -50,6 +50,14 @@ defmodule FrontSeatWeb.FormOptions do
     Enum.find_value(provider_kinds(), kind, fn {label, value} -> value == kind && label end)
   end
 
+  @doc """
+  Whether a backend kind is `:anthropic_subscription` — the only kind
+  that shows the shared "Start first 5h window at" field.
+  """
+  @spec anthropic_subscription?(String.t() | atom() | nil) :: boolean()
+  def anthropic_subscription?(kind),
+    do: kind in ["anthropic_subscription", :anthropic_subscription]
+
   @spec work_types() :: [{String.t(), String.t()}]
   def work_types do
     [{"Code", "code"}, {"Design", "design"}, {"Content", "content"}, {"File", "file"}]

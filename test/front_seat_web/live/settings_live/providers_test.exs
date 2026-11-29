@@ -4,6 +4,7 @@ defmodule FrontSeatWeb.SettingsLive.ProvidersTest do
   import Phoenix.LiveViewTest
   import FrontSeat.AgentsFixtures
 
+  alias FrontSeat.Accounts
   alias FrontSeat.Agents
 
   @moduletag role: :admin
@@ -91,6 +92,118 @@ defmodule FrontSeatWeb.SettingsLive.ProvidersTest do
       reloaded = Agents.get_provider!(provider.id)
       assert reloaded.name == "Renamed"
       assert reloaded.config == %{"api_key" => "sk-super-secret"}
+    end
+  end
+
+  describe "subscription start window" do
+    test "is shown only for the anthropic_subscription kind", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/settings/providers/new")
+
+      refute has_element?(view, "#provider-subscription-window")
+
+      view
+      |> form("#provider-form", provider: %{kind: "anthropic_subscription"})
+      |> render_change()
+
+      assert has_element?(view, "#provider-subscription-window")
+
+      view
+      |> form("#provider-form", provider: %{kind: "ollama"})
+      |> render_change()
+
+      refute has_element?(view, "#provider-subscription-window")
+    end
+
+    test "saving a subscription provider persists the shared org-wide time", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/settings/providers/new")
+
+      view
+      |> form("#provider-form", provider: %{kind: "anthropic_subscription"})
+      |> render_change()
+
+      view
+      |> form("#provider-form",
+        provider: %{
+          name: "Alice's Max plan",
+          kind: "anthropic_subscription",
+          credential: "oat-abc",
+          subscription_window_local_time: "09:00"
+        }
+      )
+      |> render_submit(%{"provider" => %{"subscription_window_utc_offset_minutes" => "0"}})
+
+      assert_patch(view, ~p"/settings/providers")
+      assert Accounts.get_subscription_start_window() == ~T[09:00:00]
+    end
+
+    test "editing one subscription provider updates the value seen on another", %{conn: conn} do
+      alice =
+        provider_fixture(%{
+          name: "Alice's Max plan",
+          kind: :anthropic_subscription,
+          config: %{"oauth_token" => "oat-alice"}
+        })
+
+      bob =
+        provider_fixture(%{
+          name: "Bob's Max plan",
+          kind: :anthropic_subscription,
+          config: %{"oauth_token" => "oat-bob"}
+        })
+
+      {:ok, alice_view, _html} = live(conn, ~p"/settings/providers/#{alice.id}/edit")
+
+      alice_view
+      |> form("#provider-form",
+        provider: %{kind: "anthropic_subscription", subscription_window_local_time: "09:00"}
+      )
+      |> render_submit(%{"provider" => %{"subscription_window_utc_offset_minutes" => "0"}})
+
+      {:ok, bob_view, _html} = live(conn, ~p"/settings/providers/#{bob.id}/edit")
+
+      assert bob_view
+             |> element("#provider-subscription-window")
+             |> render()
+             |> String.contains?(~s(data-utc-time="09:00"))
+    end
+
+    test "defaults to midnight UTC when no org-wide value has ever been set", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/settings/providers/new")
+
+      view
+      |> form("#provider-form", provider: %{kind: "anthropic_subscription"})
+      |> render_change()
+
+      assert view
+             |> element("#provider-subscription-window")
+             |> render()
+             |> String.contains?(~s(data-utc-time="00:00"))
+    end
+
+    test "flashes an error when the submitted window time cannot be parsed, without failing the save",
+         %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/settings/providers/new")
+
+      view
+      |> form("#provider-form", provider: %{kind: "anthropic_subscription"})
+      |> render_change()
+
+      html =
+        view
+        |> form("#provider-form",
+          provider: %{
+            name: "Alice's Max plan",
+            kind: "anthropic_subscription",
+            credential: "oat-abc",
+            subscription_window_local_time: "not-a-time"
+          }
+        )
+        |> render_submit(%{"provider" => %{"subscription_window_utc_offset_minutes" => "0"}})
+
+      assert_patch(view, ~p"/settings/providers")
+      assert html =~ "could not be updated"
+      assert Agents.get_provider_by_name("Alice's Max plan")
+      assert Accounts.get_subscription_start_window() == nil
     end
   end
 
