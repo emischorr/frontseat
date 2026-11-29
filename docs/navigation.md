@@ -129,6 +129,20 @@ reaches a member's sidebar.
   clock time (`"Tue 22:10"`) beyond that — computed at render time from
   the same best-effort reading, so it is only as fresh as the last poll
   or page navigation, same as the utilization percentage next to it.
+- The cache's 3-minute poll is itself gated by
+  `FrontSeat.Accounts.get_subscription_start_window/0`, a UTC time of day
+  configured on any Anthropic Subscription provider's settings form ("Start
+  first 5h window at") and shared by every subscription provider — it lives
+  in `organization.settings`, not on the provider row. Before that time
+  each day, `SubscriptionUsageCache` makes no probe call at all, so the
+  first real request of the day (FrontSeat's own probe or actual agent
+  usage) is what starts that day's 5-hour window, giving the user control
+  over where the window boundaries fall instead of them drifting to
+  whenever the instance happened to boot. The field is edited in the
+  viewer's own timezone (same `data-timezone`/`Intl` trust boundary as
+  `.SchedulePicker`) and converted to UTC by `FrontSeatWeb.SubscriptionWindowForm`.
+  This only suppresses FrontSeat's own probe, not actual usage, so it is
+  not a hard guarantee.
 
 Every page therefore renders the identical call, the task page adding only
 the forced width:

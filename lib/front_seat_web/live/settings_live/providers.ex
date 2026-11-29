@@ -12,10 +12,12 @@ defmodule FrontSeatWeb.SettingsLive.Providers do
 
   import FrontSeatWeb.SettingsLive.Components
 
+  alias FrontSeat.Accounts
   alias FrontSeat.Agents
   alias FrontSeat.Agents.Provider
   alias FrontSeatWeb.FlashMessages
   alias FrontSeatWeb.FormOptions
+  alias FrontSeatWeb.SubscriptionWindowForm
 
   @impl true
   def mount(_params, _session, socket) do
@@ -61,9 +63,13 @@ defmodule FrontSeatWeb.SettingsLive.Providers do
 
     case Agents.save_provider(socket.assigns.provider, attrs) do
       {:ok, provider} ->
+        window_result =
+          maybe_update_subscription_window(socket.assigns.current_scope, attrs.kind, params)
+
         {:noreply,
          socket
          |> put_flash(:info, "#{provider.name} saved.")
+         |> flash_subscription_window_error(window_result)
          |> push_patch(to: ~p"/settings/providers")
          |> load_providers()}
 
@@ -169,6 +175,72 @@ defmodule FrontSeatWeb.SettingsLive.Providers do
             spellcheck="false"
             required={@live_action == :new}
           />
+          <div
+            :if={FormOptions.anthropic_subscription?(@form[:kind].value)}
+            id="provider-subscription-window"
+            phx-hook=".SubscriptionWindowTime"
+            phx-update="ignore"
+            data-utc-time={subscription_window_seed(@subscription_start_window_at)}
+          >
+            <label
+              class="mb-1 block text-[13px] font-medium text-text2"
+              for="provider-subscription-window-time"
+            >
+              Start first 5h window at
+            </label>
+            <input
+              type="time"
+              id="provider-subscription-window-time"
+              name="provider[subscription_window_local_time]"
+              class="mb-1 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/40"
+            />
+            <input type="hidden" name="provider[subscription_window_utc_offset_minutes]" />
+            <p class="mb-4 text-[11.5px] text-text3">
+              Before this time each day, FrontSeat makes no usage-check call of its own —
+              only its own probe is suppressed, not actual usage, so the 5-hour window can
+              still start earlier from real activity. Shared by every Anthropic Subscription
+              provider: changing it here updates the same value everywhere, including on
+              other subscription providers.
+            </p>
+            <script :type={Phoenix.LiveView.ColocatedHook} name=".SubscriptionWindowTime">
+              // Mirrors `.SchedulePicker`'s trust boundary: no server-side timezone
+              // database exists, so the browser resolves the UTC offset via `Intl`;
+              // the server (SubscriptionWindowForm) does the local-to-UTC arithmetic.
+              function offsetMinutesFor(ms, zone) {
+                const dtf = new Intl.DateTimeFormat("en-US", {
+                  timeZone: zone, hourCycle: "h23",
+                  year: "numeric", month: "2-digit", day: "2-digit",
+                  hour: "2-digit", minute: "2-digit", second: "2-digit"
+                })
+                const parts = dtf.formatToParts(new Date(ms)).reduce((acc, p) => {
+                  acc[p.type] = p.value
+                  return acc
+                }, {})
+                const asUTC = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second)
+                return Math.round((asUTC - ms) / 60000)
+              }
+
+              function pad(n) { return String(n).padStart(2, "0") }
+
+              export default {
+                mounted() {
+                  const zone = document.documentElement.dataset.timezone || undefined
+                  const offset = offsetMinutesFor(Date.now(), zone)
+
+                  const timeInput = this.el.querySelector('input[type="time"]')
+                  const offsetInput = this.el.querySelector('input[type="hidden"]')
+                  offsetInput.value = offset
+
+                  const utc = this.el.dataset.utcTime
+                  if (utc) {
+                    const [h, m] = utc.split(":").map(Number)
+                    const total = ((h * 60 + m + offset) % 1440 + 1440) % 1440
+                    timeInput.value = `${pad(Math.floor(total / 60))}:${pad(total % 60)}`
+                  }
+                }
+              }
+            </script>
+          </div>
           <p :if={kind_changed?(@provider, @form[:kind].value)} class="mb-4 text-[12px] text-warn">
             A different backend stores its credential under a different key — enter a new one.
           </p>
@@ -215,7 +287,10 @@ defmodule FrontSeatWeb.SettingsLive.Providers do
         }
       end)
 
-    assign(socket, providers: providers)
+    assign(socket,
+      providers: providers,
+      subscription_start_window_at: Accounts.get_subscription_start_window()
+    )
   end
 
   defp assign_form(socket, params, errors \\ []) do
@@ -242,5 +317,41 @@ defmodule FrontSeatWeb.SettingsLive.Providers do
       {^from, error} -> {to, error}
       other -> other
     end)
+  end
+
+  # Unset defaults to midnight UTC rather than blank: it's the value
+  # closest to the pre-feature behavior (no probe ever suppressed, since
+  # `SubscriptionUsageCache.probe_allowed?/2` never finds "now" earlier
+  # than midnight), while still giving the first subscription provider a
+  # concrete, editable starting point instead of a blank field.
+  defp subscription_window_seed(nil), do: "00:00"
+  defp subscription_window_seed(%Time{} = time), do: Calendar.strftime(time, "%H:%M")
+
+  defp maybe_update_subscription_window(scope, "anthropic_subscription", params) do
+    local_time = Map.get(params, "subscription_window_local_time", "")
+    offset_minutes = Map.get(params, "subscription_window_utc_offset_minutes", "0")
+
+    case SubscriptionWindowForm.to_utc_time(local_time, offset_minutes) do
+      {:ok, start_window_at} ->
+        case Accounts.update_subscription_start_window(scope, %{start_window_at: start_window_at}) do
+          {:ok, _organization} -> :ok
+          {:error, _reason} -> :error
+        end
+
+      :error ->
+        :error
+    end
+  end
+
+  defp maybe_update_subscription_window(_scope, _kind, _params), do: :ok
+
+  defp flash_subscription_window_error(socket, :ok), do: socket
+
+  defp flash_subscription_window_error(socket, :error) do
+    put_flash(
+      socket,
+      :error,
+      "Provider saved, but the shared \"Start first 5h window at\" time could not be updated."
+    )
   end
 end

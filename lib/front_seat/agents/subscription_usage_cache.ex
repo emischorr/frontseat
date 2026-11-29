@@ -11,10 +11,19 @@ defmodule FrontSeat.Agents.SubscriptionUsageCache do
   Only `:refresh` touches the database: the polled provider list is resolved
   during a refresh and kept in state, so `current/1` — called on every page
   navigation app-wide — answers purely from memory.
+
+  Before `Accounts.get_subscription_start_window/0`'s configured UTC time of
+  day, no provider is probed at all: Anthropic starts a subscription's 5-hour
+  window on first use, so polling on a timer would otherwise pin every day's
+  window boundaries to whenever the instance happened to boot. Suppressing
+  probes until a fixed daily time gives the user control over where those
+  boundaries fall, at the cost of a day's worth of staleness in whatever
+  reading was last cached.
   """
 
   use GenServer
 
+  alias FrontSeat.Accounts
   alias FrontSeat.Agents
   alias FrontSeat.Agents.SubscriptionUsage
 
@@ -52,6 +61,13 @@ defmodule FrontSeat.Agents.SubscriptionUsageCache do
   @spec refresh_now(GenServer.server()) :: :ok
   def refresh_now(server \\ __MODULE__), do: GenServer.call(server, :refresh_now)
 
+  @doc false
+  @spec probe_allowed?(Time.t(), Time.t() | nil) :: boolean()
+  def probe_allowed?(_now, nil), do: true
+
+  def probe_allowed?(now, %Time{} = start_window_at),
+    do: Time.compare(now, start_window_at) != :lt
+
   @impl true
   def init([]) do
     if auto_refresh?(), do: send(self(), :refresh)
@@ -80,14 +96,22 @@ defmodule FrontSeat.Agents.SubscriptionUsageCache do
       Agents.list_providers() |> Enum.filter(&(&1.kind == :anthropic_subscription))
 
     entries =
-      Enum.reduce(providers, entries, fn provider, acc ->
-        case SubscriptionUsage.fetch(provider.config["oauth_token"]) do
-          {:ok, usage} -> Map.put(acc, provider.id, %{name: provider.name, usage: usage})
-          :error -> acc
-        end
-      end)
+      if probe_allowed?(Time.utc_now(), Accounts.get_subscription_start_window()) do
+        poll(providers, entries)
+      else
+        entries
+      end
 
     %{primary: primary_id(providers), entries: entries}
+  end
+
+  defp poll(providers, entries) do
+    Enum.reduce(providers, entries, fn provider, acc ->
+      case SubscriptionUsage.fetch(provider.config["oauth_token"]) do
+        {:ok, usage} -> Map.put(acc, provider.id, %{name: provider.name, usage: usage})
+        :error -> acc
+      end
+    end)
   end
 
   defp primary_id([%{id: id} | _]), do: id

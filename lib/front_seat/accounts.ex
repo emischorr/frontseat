@@ -122,6 +122,72 @@ defmodule FrontSeat.Accounts do
     %{show_cost_on_cards: Map.get(ui, "show_cost_on_cards", false)}
   end
 
+  @subscription_window_types %{start_window_at: :time}
+
+  @doc """
+  The UTC time of day before which `FrontSeat.Agents.SubscriptionUsageCache`
+  makes no probe call, or `nil` if unset (always probes). Stored under
+  `organization.settings["subscription_start_window_at"]` so every
+  `:anthropic_subscription` provider shares the same value.
+
+  Tolerates a missing organization row (pre-setup) rather than raising —
+  the cache's background refresh runs regardless of setup state.
+  """
+  @spec get_subscription_start_window() :: Time.t() | nil
+  def get_subscription_start_window do
+    case Repo.one(Organization) do
+      nil -> nil
+      organization -> subscription_start_window_from(organization)
+    end
+  end
+
+  @doc """
+  Changeset for the "Start first 5h window at" field.
+  """
+  @spec change_subscription_start_window(Organization.t(), map()) :: Ecto.Changeset.t()
+  def change_subscription_start_window(organization, attrs \\ %{}) do
+    {%{start_window_at: subscription_start_window_from(organization)}, @subscription_window_types}
+    |> Ecto.Changeset.cast(attrs, Map.keys(@subscription_window_types))
+  end
+
+  @doc """
+  Updates the shared subscription start-window time, merged into
+  `organization.settings` without disturbing any other key. A `nil` value
+  clears it, lifting the probe suppression for every subscription provider.
+  """
+  @spec update_subscription_start_window(Scope.t() | nil, map()) ::
+          {:ok, Organization.t()} | {:error, :unauthorized | Ecto.Changeset.t()}
+  def update_subscription_start_window(scope, attrs) do
+    with :ok <- Policy.authorize(scope, :manage_organization) do
+      organization = get_organization!()
+      changeset = change_subscription_start_window(organization, attrs)
+
+      case Ecto.Changeset.apply_action(changeset, :update) do
+        {:ok, %{start_window_at: start_window_at}} ->
+          settings = put_subscription_start_window(organization.settings, start_window_at)
+          update_organization(%{settings: settings})
+
+        {:error, changeset} ->
+          {:error, changeset}
+      end
+    end
+  end
+
+  defp subscription_start_window_from(%Organization{settings: settings}) do
+    with iso when is_binary(iso) <- Map.get(settings, "subscription_start_window_at"),
+         {:ok, time} <- Time.from_iso8601(iso) do
+      time
+    else
+      _ -> nil
+    end
+  end
+
+  defp put_subscription_start_window(settings, nil),
+    do: Map.delete(settings, "subscription_start_window_at")
+
+  defp put_subscription_start_window(settings, %Time{} = time),
+    do: Map.put(settings, "subscription_start_window_at", Time.to_iso8601(time))
+
   ## Org env store
   #
   # Merged into every project's env vars by `FrontSeat.Projects.env_vars/1`
