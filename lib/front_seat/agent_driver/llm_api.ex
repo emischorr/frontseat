@@ -1,8 +1,8 @@
 defmodule FrontSeat.AgentDriver.LlmApi do
   @moduledoc """
   Single-completion driver: one request to the agent's provider
-  (Anthropic API, OpenAI, or Ollama) via Req. Used for reviews, short
-  content, and the planning assistant. No streaming — the full
+  (Anthropic API, OpenAI, Ollama, or LiteLLM) via Req. Used for reviews,
+  short content, and the planning assistant. No streaming — the full
   completion arrives as one `{:message_chunk, text}` followed by the
   `{:result, ...}`.
   """
@@ -14,7 +14,7 @@ defmodule FrontSeat.AgentDriver.LlmApi do
 
   @receive_timeout 120_000
   @max_tokens 8192
-  @supported_provider_kinds [:anthropic_api, :openai, :ollama]
+  @supported_provider_kinds [:anthropic_api, :openai, :ollama, :litellm]
 
   @doc """
   The provider kinds this driver can call. A subscription credential is
@@ -83,7 +83,7 @@ defmodule FrontSeat.AgentDriver.LlmApi do
     request(
       url: "https://api.anthropic.com/v1/messages",
       headers: [
-        {"x-api-key", config["api_key"]},
+        {"x-api-key", config["credential"]},
         {"anthropic-version", "2023-06-01"}
       ],
       json: body
@@ -99,10 +99,26 @@ defmodule FrontSeat.AgentDriver.LlmApi do
 
     request(
       url: "https://api.openai.com/v1/chat/completions",
-      auth: {:bearer, config["api_key"]},
+      auth: {:bearer, config["credential"]},
       json: body
     )
     |> parse_response(&parse_openai/1)
+  end
+
+  def complete(:litellm, config, agent, messages) do
+    body = %{
+      model: agent.model_variant,
+      max_tokens: @max_tokens,
+      system: agent.system_prompt || "",
+      messages: messages
+    }
+
+    request(
+      url: "#{config["endpoint"]}/v1/messages",
+      auth: {:bearer, config["credential"]},
+      json: body
+    )
+    |> parse_response(&parse_anthropic/1)
   end
 
   def complete(:ollama, config, agent, messages) do

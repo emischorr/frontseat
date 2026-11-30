@@ -15,7 +15,7 @@ defmodule FrontSeatWeb.SettingsLive.ProvidersTest do
     # The credential decrypts on load, so the page must reduce it to a
     # "set / not set" flag before it can reach the rendered output.
     test "never renders a stored credential", %{conn: conn} do
-      provider_fixture(%{config: %{"api_key" => "sk-super-secret"}})
+      provider_fixture(%{config: %{"credential" => "sk-super-secret"}})
 
       {:ok, view, _html} = live(conn, ~p"/settings/providers")
 
@@ -33,7 +33,7 @@ defmodule FrontSeatWeb.SettingsLive.ProvidersTest do
   end
 
   describe "create" do
-    test "stores the credential under the kind's key", %{conn: conn} do
+    test "stores the credential", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/settings/providers/new")
 
       view
@@ -43,7 +43,36 @@ defmodule FrontSeatWeb.SettingsLive.ProvidersTest do
       |> render_submit()
 
       assert_patch(view, ~p"/settings/providers")
-      assert Agents.get_provider_by_name("Anthropic").config == %{"api_key" => "sk-new"}
+      assert Agents.get_provider_by_name("Anthropic").config == %{"credential" => "sk-new"}
+    end
+
+    test "a litellm provider shows and stores both fields", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/settings/providers/new")
+
+      view
+      |> form("#provider-form", provider: %{kind: "litellm"})
+      |> render_change()
+
+      assert has_element?(view, "#provider_endpoint")
+      assert has_element?(view, "#provider_credential")
+
+      view
+      |> form("#provider-form",
+        provider: %{
+          name: "LiteLLM",
+          kind: "litellm",
+          endpoint: "https://litellm.example.com",
+          credential: "sk-lite"
+        }
+      )
+      |> render_submit()
+
+      assert_patch(view, ~p"/settings/providers")
+
+      assert Agents.get_provider_by_name("LiteLLM").config == %{
+               "endpoint" => "https://litellm.example.com",
+               "credential" => "sk-lite"
+             }
     end
 
     # Browsers ignore `autocomplete="off"` on password fields and fill them from
@@ -51,7 +80,7 @@ defmodule FrontSeatWeb.SettingsLive.ProvidersTest do
     # `new-password` suppresses that. The symptom is client-side, so this pins
     # the rendered attributes rather than reproducing the autofill itself.
     test "the new form opens blank and opts out of autofill", %{conn: conn} do
-      provider_fixture(%{name: "Anthropic", config: %{"api_key" => "sk-super-secret"}})
+      provider_fixture(%{name: "Anthropic", config: %{"credential" => "sk-super-secret"}})
 
       {:ok, view, _html} = live(conn, ~p"/settings/providers/new")
 
@@ -77,7 +106,7 @@ defmodule FrontSeatWeb.SettingsLive.ProvidersTest do
 
   describe "edit" do
     test "a blank credential keeps the stored one", %{conn: conn} do
-      provider = provider_fixture(%{config: %{"api_key" => "sk-super-secret"}})
+      provider = provider_fixture(%{config: %{"credential" => "sk-super-secret"}})
 
       {:ok, view, _html} = live(conn, ~p"/settings/providers/#{provider.id}/edit")
 
@@ -91,7 +120,7 @@ defmodule FrontSeatWeb.SettingsLive.ProvidersTest do
 
       reloaded = Agents.get_provider!(provider.id)
       assert reloaded.name == "Renamed"
-      assert reloaded.config == %{"api_key" => "sk-super-secret"}
+      assert reloaded.config == %{"credential" => "sk-super-secret"}
     end
   end
 
@@ -141,14 +170,14 @@ defmodule FrontSeatWeb.SettingsLive.ProvidersTest do
         provider_fixture(%{
           name: "Alice's Max plan",
           kind: :anthropic_subscription,
-          config: %{"oauth_token" => "oat-alice"}
+          config: %{"credential" => "oat-alice"}
         })
 
       bob =
         provider_fixture(%{
           name: "Bob's Max plan",
           kind: :anthropic_subscription,
-          config: %{"oauth_token" => "oat-bob"}
+          config: %{"credential" => "oat-bob"}
         })
 
       {:ok, alice_view, _html} = live(conn, ~p"/settings/providers/#{alice.id}/edit")

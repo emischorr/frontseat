@@ -10,7 +10,7 @@ defmodule FrontSeat.Agents.Provider do
 
   @type t :: %__MODULE__{}
 
-  @kinds [:anthropic_subscription, :anthropic_api, :openai, :ollama]
+  @kinds [:anthropic_subscription, :anthropic_api, :openai, :ollama, :litellm]
 
   schema "providers" do
     field :name, :string

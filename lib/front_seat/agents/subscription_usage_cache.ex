@@ -107,7 +107,7 @@ defmodule FrontSeat.Agents.SubscriptionUsageCache do
 
   defp poll(providers, entries) do
     Enum.reduce(providers, entries, fn provider, acc ->
-      case SubscriptionUsage.fetch(provider.config["oauth_token"]) do
+      case SubscriptionUsage.fetch(provider.config["credential"]) do
         {:ok, usage} -> Map.put(acc, provider.id, %{name: provider.name, usage: usage})
         :error -> acc
       end

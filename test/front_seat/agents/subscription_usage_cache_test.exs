@@ -35,7 +35,7 @@ defmodule FrontSeat.Agents.SubscriptionUsageCacheTest do
     provider_fixture(%{
       name: "Alice's Max plan",
       kind: :anthropic_subscription,
-      config: %{"oauth_token" => "oat-abc"}
+      config: %{"credential" => "oat-abc"}
     })
 
     stub_response(fn conn ->
@@ -53,7 +53,7 @@ defmodule FrontSeat.Agents.SubscriptionUsageCacheTest do
   test "keeps no entry when the fetch fails, without crashing" do
     provider_fixture(%{
       kind: :anthropic_subscription,
-      config: %{"oauth_token" => "oat-abc"}
+      config: %{"credential" => "oat-abc"}
     })
 
     stub_response(fn conn -> Req.Test.json(conn, %{"content" => []}) end)
@@ -65,7 +65,7 @@ defmodule FrontSeat.Agents.SubscriptionUsageCacheTest do
   end
 
   test "never polls non-subscription providers" do
-    provider_fixture(%{kind: :anthropic_api, config: %{"api_key" => "sk-x"}})
+    provider_fixture(%{kind: :anthropic_api, config: %{"credential" => "sk-x"}})
 
     stub_response(fn _conn -> flunk("should not have made a request") end)
 
@@ -80,7 +80,7 @@ defmodule FrontSeat.Agents.SubscriptionUsageCacheTest do
       organization_fixture()
       set_start_window(~T[23:59:59])
 
-      provider_fixture(%{kind: :anthropic_subscription, config: %{"oauth_token" => "oat-abc"}})
+      provider_fixture(%{kind: :anthropic_subscription, config: %{"credential" => "oat-abc"}})
       stub_response(fn _conn -> flunk("should not have made a request") end)
 
       cache = start_cache!()
@@ -96,7 +96,7 @@ defmodule FrontSeat.Agents.SubscriptionUsageCacheTest do
       provider_fixture(%{
         name: "Alice's Max plan",
         kind: :anthropic_subscription,
-        config: %{"oauth_token" => "oat-abc"}
+        config: %{"credential" => "oat-abc"}
       })
 
       stub_response(fn conn ->
@@ -115,7 +115,7 @@ defmodule FrontSeat.Agents.SubscriptionUsageCacheTest do
       provider_fixture(%{
         name: "Alice's Max plan",
         kind: :anthropic_subscription,
-        config: %{"oauth_token" => "oat-abc"}
+        config: %{"credential" => "oat-abc"}
       })
 
       stub_response(fn conn ->

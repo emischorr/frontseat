@@ -130,6 +130,7 @@ defmodule FrontSeatWeb.SetupLive do
     attrs = %{
       name: Map.get(params, "name"),
       kind: Map.get(params, "kind", "anthropic_api"),
+      endpoint: Map.get(params, "endpoint", ""),
       credential: Map.get(params, "credential", "")
     }
 
@@ -138,8 +139,7 @@ defmodule FrontSeatWeb.SetupLive do
         {:noreply, socket |> put_flash(:info, "Provider connected.") |> load_state()}
 
       {:error, changeset} ->
-        errors = changeset |> changeset_errors() |> rename_error(:config, :credential)
-        {:noreply, assign_provider_form(socket, params, errors)}
+        {:noreply, assign_provider_form(socket, params, changeset_errors(changeset))}
     end
   end
 

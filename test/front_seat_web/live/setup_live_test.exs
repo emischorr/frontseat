@@ -104,7 +104,7 @@ defmodule FrontSeatWeb.SetupLiveTest do
       )
       |> render_submit()
 
-      assert [%{name: "Anthropic", kind: :anthropic_api, config: %{"api_key" => "sk-test"}}] =
+      assert [%{name: "Anthropic", kind: :anthropic_api, config: %{"credential" => "sk-test"}}] =
                Agents.list_providers()
 
       assert has_element?(view, "#setup-project-form")
@@ -128,8 +128,12 @@ defmodule FrontSeatWeb.SetupLiveTest do
       {:ok, view, _html} = live(conn, ~p"/setup")
 
       view
+      |> form("#setup-provider-form", provider: %{kind: "ollama"})
+      |> render_change()
+
+      view
       |> form("#setup-provider-form",
-        provider: %{name: "Ollama", kind: "ollama", credential: "http://localhost:11434"}
+        provider: %{name: "Ollama", kind: "ollama", endpoint: "http://localhost:11434"}
       )
       |> render_submit()
 
@@ -335,7 +339,7 @@ defmodule FrontSeatWeb.SetupLiveTest do
       Agents.create_provider(%{
         name: "Anthropic",
         kind: :anthropic_api,
-        config: %{"api_key" => "sk-test"}
+        config: %{"credential" => "sk-test"}
       })
 
     %{provider: provider}

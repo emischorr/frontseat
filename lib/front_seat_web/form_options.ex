@@ -16,32 +16,28 @@ defmodule FrontSeatWeb.FormOptions do
       {"Anthropic — API key", "anthropic_api"},
       {"Anthropic — subscription (OAuth token)", "anthropic_subscription"},
       {"OpenAI", "openai"},
-      {"Ollama (local)", "ollama"}
+      {"Ollama (local)", "ollama"},
+      {"LiteLLM", "litellm"}
     ]
   end
 
-  @spec credential_type(String.t() | atom() | nil) :: String.t()
-  def credential_type(kind) when kind in ["ollama", :ollama], do: "url"
-  def credential_type(_kind), do: "password"
+  @spec endpoint_label(String.t() | atom() | nil) :: String.t()
+  def endpoint_label(_kind), do: "Endpoint URL"
+
+  @spec endpoint_placeholder(String.t() | atom() | nil) :: String.t() | nil
+  def endpoint_placeholder(kind) when kind in ["ollama", :ollama], do: "http://localhost:11434"
+
+  def endpoint_placeholder(kind) when kind in ["litellm", :litellm],
+    do: "https://litellm.example.com"
+
+  def endpoint_placeholder(_kind), do: nil
 
   @spec credential_label(String.t() | atom() | nil) :: String.t()
-  def credential_label(kind) when kind in ["ollama", :ollama], do: "Endpoint URL"
-
   def credential_label(kind) when kind in ["anthropic_subscription", :anthropic_subscription],
     do: "OAuth token"
 
+  def credential_label(kind) when kind in ["litellm", :litellm], do: "LiteLLM key"
   def credential_label(_kind), do: "API key"
-
-  @spec credential_placeholder(String.t() | atom() | nil) :: String.t() | nil
-  def credential_placeholder(kind) when kind in ["ollama", :ollama], do: "http://localhost:11434"
-  def credential_placeholder(_kind), do: nil
-
-  @doc """
-  Whether a kind's credential is a secret. An Ollama endpoint is a plain URL
-  and is safe to show; everything else must be masked.
-  """
-  @spec secret_credential?(String.t() | atom() | nil) :: boolean()
-  def secret_credential?(kind), do: kind not in ["ollama", :ollama]
 
   @spec provider_kind_label(String.t() | atom() | nil) :: String.t()
   def provider_kind_label(kind) do

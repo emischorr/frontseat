@@ -11,15 +11,15 @@ defmodule FrontSeat.AgentsTest do
 
   describe "providers" do
     test "config is encrypted at rest and decrypts on read" do
-      provider = provider_fixture(%{config: %{"api_key" => "sk-secret"}})
+      provider = provider_fixture(%{config: %{"credential" => "sk-secret"}})
 
       %{rows: [[raw]]} =
         Repo.query!("SELECT config FROM providers WHERE id = $1", [provider.id])
 
-      refute is_map(raw) and raw["api_key"]
+      refute is_map(raw) and raw["credential"]
       refute to_string(raw) =~ "sk-secret"
 
-      assert Agents.get_provider!(provider.id).config == %{"api_key" => "sk-secret"}
+      assert Agents.get_provider!(provider.id).config == %{"credential" => "sk-secret"}
     end
   end
 
@@ -27,7 +27,7 @@ defmodule FrontSeat.AgentsTest do
     # The regression that matters: `Provider.changeset/2` casts `config` as a
     # whole map, so a form write must merge rather than replace.
     test "a blank credential keeps the stored secret" do
-      provider = provider_fixture(%{config: %{"api_key" => "sk-secret"}})
+      provider = provider_fixture(%{config: %{"credential" => "sk-secret"}})
 
       assert {:ok, _saved} =
                Agents.save_provider(provider, %{
@@ -38,11 +38,11 @@ defmodule FrontSeat.AgentsTest do
 
       reloaded = Agents.get_provider!(provider.id)
       assert reloaded.name == "Renamed"
-      assert reloaded.config == %{"api_key" => "sk-secret"}
+      assert reloaded.config == %{"credential" => "sk-secret"}
     end
 
     test "a new credential replaces the stored one" do
-      provider = provider_fixture(%{config: %{"api_key" => "sk-old"}})
+      provider = provider_fixture(%{config: %{"credential" => "sk-old"}})
 
       assert {:ok, _saved} =
                Agents.save_provider(provider, %{
@@ -51,7 +51,7 @@ defmodule FrontSeat.AgentsTest do
                  credential: "  sk-new  "
                })
 
-      assert Agents.get_provider!(provider.id).config == %{"api_key" => "sk-new"}
+      assert Agents.get_provider!(provider.id).config == %{"credential" => "sk-new"}
     end
 
     test "creating without a credential is rejected" do
@@ -62,11 +62,11 @@ defmodule FrontSeat.AgentsTest do
                  credential: ""
                })
 
-      assert %{config: _} = errors_on(changeset)
+      assert %{credential: _} = errors_on(changeset)
     end
 
     test "changing the kind requires a new credential" do
-      provider = provider_fixture(%{kind: :anthropic_api, config: %{"api_key" => "sk-secret"}})
+      provider = provider_fixture(%{kind: :anthropic_api, config: %{"credential" => "sk-secret"}})
 
       assert {:error, changeset} =
                Agents.save_provider(provider, %{
@@ -75,11 +75,11 @@ defmodule FrontSeat.AgentsTest do
                  credential: ""
                })
 
-      assert %{config: _} = errors_on(changeset)
+      assert %{credential: _} = errors_on(changeset)
     end
 
-    test "changing the kind with a credential writes it under the new key" do
-      provider = provider_fixture(%{kind: :anthropic_api, config: %{"api_key" => "sk-secret"}})
+    test "changing the kind with a credential overwrites the shared key" do
+      provider = provider_fixture(%{kind: :anthropic_api, config: %{"credential" => "sk-secret"}})
 
       assert {:ok, _saved} =
                Agents.save_provider(provider, %{
@@ -88,20 +88,87 @@ defmodule FrontSeat.AgentsTest do
                  credential: "oauth-abc"
                })
 
-      config = Agents.get_provider!(provider.id).config
-      assert config["oauth_token"] == "oauth-abc"
-      assert config["api_key"] == "sk-secret"
+      assert Agents.get_provider!(provider.id).config == %{"credential" => "oauth-abc"}
     end
 
-    test "an ollama credential lands under the endpoint key" do
+    test "an ollama endpoint lands under the endpoint key" do
       assert {:ok, provider} =
                Agents.save_provider(%Provider{}, %{
                  name: "Local",
                  kind: "ollama",
-                 credential: "http://localhost:11434"
+                 endpoint: "http://localhost:11434"
                })
 
       assert provider.config == %{"endpoint" => "http://localhost:11434"}
+    end
+
+    test "a litellm provider requires both endpoint and credential" do
+      assert {:error, changeset} =
+               Agents.save_provider(%Provider{}, %{
+                 name: "LiteLLM",
+                 kind: "litellm",
+                 endpoint: "",
+                 credential: ""
+               })
+
+      errors = errors_on(changeset)
+      assert %{endpoint: _} = errors
+      assert %{credential: _} = errors
+    end
+
+    test "a litellm provider stores endpoint and credential independently" do
+      assert {:ok, provider} =
+               Agents.save_provider(%Provider{}, %{
+                 name: "LiteLLM",
+                 kind: "litellm",
+                 endpoint: "https://litellm.example.com",
+                 credential: "sk-litellm"
+               })
+
+      assert provider.config == %{
+               "endpoint" => "https://litellm.example.com",
+               "credential" => "sk-litellm"
+             }
+    end
+  end
+
+  describe "provider_env/1" do
+    test "anthropic_api sets ANTHROPIC_API_KEY" do
+      provider = provider_fixture(%{kind: :anthropic_api, config: %{"credential" => "sk-x"}})
+      assert Agents.provider_env(provider) == [{"ANTHROPIC_API_KEY", "sk-x"}]
+    end
+
+    test "anthropic_subscription sets CLAUDE_CODE_OAUTH_TOKEN" do
+      provider =
+        provider_fixture(%{kind: :anthropic_subscription, config: %{"credential" => "oat-abc"}})
+
+      assert Agents.provider_env(provider) == [{"CLAUDE_CODE_OAUTH_TOKEN", "oat-abc"}]
+    end
+
+    test "litellm sets ANTHROPIC_AUTH_TOKEN and ANTHROPIC_BASE_URL" do
+      provider =
+        provider_fixture(%{
+          kind: :litellm,
+          config: %{"endpoint" => "https://litellm.example.com", "credential" => "sk-lite"}
+        })
+
+      assert Agents.provider_env(provider) == [
+               {"ANTHROPIC_AUTH_TOKEN", "sk-lite"},
+               {"ANTHROPIC_BASE_URL", "https://litellm.example.com"}
+             ]
+    end
+
+    test "ollama and openai have no ACP env — they're never agent harness backends" do
+      ollama = provider_fixture(%{kind: :ollama, config: %{"endpoint" => "http://x:1"}})
+      openai = provider_fixture(%{kind: :openai, config: %{"credential" => "sk-oai"}})
+
+      assert Agents.provider_env(ollama) == []
+      assert Agents.provider_env(openai) == []
+    end
+
+    test "a missing credential is omitted rather than sent as an empty string" do
+      provider = provider_fixture(%{kind: :anthropic_api, config: %{}})
+      assert Agents.provider_env(provider) == []
     end
   end
 
@@ -278,7 +345,7 @@ defmodule FrontSeat.AgentsTest do
   describe "driver × provider kind" do
     setup do
       subscription =
-        provider_fixture(%{kind: :anthropic_subscription, config: %{"oauth_token" => "tok"}})
+        provider_fixture(%{kind: :anthropic_subscription, config: %{"credential" => "tok"}})
 
       %{subscription: subscription}
     end

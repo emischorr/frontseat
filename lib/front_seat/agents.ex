@@ -49,41 +49,48 @@ defmodule FrontSeat.Agents do
   def get_provider_by_name(name), do: Repo.get_by(Provider, name: name)
 
   @doc """
-  The `config` key under which a provider kind keeps its credential.
+  Which of a provider kind's two independent config values — `endpoint` and
+  `credential` — it actually uses. Ollama is endpoint-only, the API-key and
+  subscription kinds are credential-only, and LiteLLM needs both (a backend
+  URL plus its key). Drives which fields a provider form shows and which
+  are required.
   """
-  @spec credential_key(atom() | String.t()) :: String.t()
-  def credential_key(kind) when kind in [:ollama, "ollama"], do: "endpoint"
-
-  def credential_key(kind) when kind in [:anthropic_subscription, "anthropic_subscription"],
-    do: "oauth_token"
-
-  def credential_key(_kind), do: "api_key"
+  @spec credential_fields(atom() | String.t()) :: [:endpoint | :credential]
+  def credential_fields(kind) when kind in [:ollama, "ollama"], do: [:endpoint]
+  def credential_fields(kind) when kind in [:litellm, "litellm"], do: [:endpoint, :credential]
+  def credential_fields(_kind), do: [:credential]
 
   @doc """
-  Creates or updates a provider from a form. The credential is merged into the
-  stored config rather than replacing it, so a blank one keeps the stored
-  secret — the form never round-trips a credential to the browser.
+  Creates or updates a provider from a form. `endpoint` and `credential` are
+  independent values, each merged into the stored config rather than
+  replacing it, so leaving one blank keeps its stored value — the form never
+  round-trips a secret to the browser.
 
-  A credential is required on create, and again when the kind changes, because
-  each kind reads a different config key and `provider_env/1` would otherwise
-  silently yield nothing.
+  Whichever of the two a kind actually uses (`credential_fields/1`) is
+  required on create, and again when the kind changes, because
+  `provider_env/1` would otherwise silently yield nothing for it.
   """
   @spec save_provider(Provider.t(), %{
           name: String.t(),
           kind: String.t(),
+          endpoint: String.t() | nil,
           credential: String.t() | nil
         }) :: {:ok, Provider.t()} | {:error, Ecto.Changeset.t()}
-  def save_provider(%Provider{} = provider, %{name: name, kind: kind, credential: credential}) do
-    credential = credential |> to_string() |> String.trim()
+  def save_provider(%Provider{} = provider, %{name: name, kind: kind} = attrs) do
+    endpoint = trimmed(attrs[:endpoint])
+    credential = trimmed(attrs[:credential])
     kind_changed? = not is_nil(provider.id) and to_string(kind) != to_string(provider.kind)
-    stored = provider.config || %{}
+    new? = is_nil(provider.id)
 
     config =
-      if credential == "", do: stored, else: Map.put(stored, credential_key(kind), credential)
+      (provider.config || %{})
+      |> maybe_put_value("endpoint", endpoint)
+      |> maybe_put_value("credential", credential)
 
     provider
     |> Provider.changeset(%{name: name, kind: kind, config: config})
-    |> require_credential(credential == "", is_nil(provider.id), kind_changed?)
+    |> require_field(:endpoint, endpoint, kind, new?, kind_changed?)
+    |> require_field(:credential, credential, kind, new?, kind_changed?)
     |> Repo.insert_or_update()
   end
 
@@ -109,15 +116,30 @@ defmodule FrontSeat.Agents do
     end
   end
 
-  defp require_credential(changeset, false, _new?, _kind_changed?), do: changeset
+  defp maybe_put_value(config, _key, ""), do: config
+  defp maybe_put_value(config, key, value), do: Map.put(config, key, value)
 
-  defp require_credential(changeset, true, true, _kind_changed?),
-    do: Ecto.Changeset.add_error(changeset, :config, "can't be blank")
+  defp trimmed(nil), do: ""
+  defp trimmed(value), do: value |> to_string() |> String.trim()
 
-  defp require_credential(changeset, true, false, true),
-    do: Ecto.Changeset.add_error(changeset, :config, "is required when the backend changes")
+  defp require_field(changeset, field, value, kind, new?, kind_changed?) do
+    cond do
+      field not in credential_fields(kind) ->
+        changeset
 
-  defp require_credential(changeset, true, false, false), do: changeset
+      value != "" ->
+        changeset
+
+      new? ->
+        Ecto.Changeset.add_error(changeset, field, "can't be blank")
+
+      kind_changed? ->
+        Ecto.Changeset.add_error(changeset, field, "is required when the backend changes")
+
+      true ->
+        changeset
+    end
+  end
 
   @doc """
   Environment variables an ACP harness subprocess needs to authenticate
@@ -125,11 +147,18 @@ defmodule FrontSeat.Agents do
   """
   @spec provider_env(Provider.t()) :: [{String.t(), String.t()}]
   def provider_env(%Provider{kind: :anthropic_api, config: config}) do
-    reject_missing([{"ANTHROPIC_API_KEY", config["api_key"]}])
+    reject_missing([{"ANTHROPIC_API_KEY", config["credential"]}])
   end
 
   def provider_env(%Provider{kind: :anthropic_subscription, config: config}) do
-    reject_missing([{"CLAUDE_CODE_OAUTH_TOKEN", config["oauth_token"]}])
+    reject_missing([{"CLAUDE_CODE_OAUTH_TOKEN", config["credential"]}])
+  end
+
+  def provider_env(%Provider{kind: :litellm, config: config}) do
+    reject_missing([
+      {"ANTHROPIC_AUTH_TOKEN", config["credential"]},
+      {"ANTHROPIC_BASE_URL", config["endpoint"]}
+    ])
   end
 
   def provider_env(%Provider{}), do: []

@@ -1,4 +1,4 @@
-# Agent drivers (last updated: 2026-08-15, preflight/2)
+# Agent drivers (last updated: 2026-11-30, LiteLLM provider)
 
 `FrontSeat.AgentDriver` is the behaviour every way of running an agent
 implements. Callbacks: `start_run(task, agent, context, prompt)`,
@@ -56,12 +56,13 @@ output — needs its own payload budget) and `agent_thought_chunk`
 
 - **`LlmApi`** — one completion call via Req to the agent's provider
   (Anthropic `/v1/messages`, OpenAI chat completions, Ollama
-  `/api/chat`). Runs under `FrontSeat.TaskSupervisor`; the whole
-  completion arrives as one chunk + result. `send_message/2` is
-  unsupported. `complete/4` is exposed for synchronous multi-turn use
-  (planning chat). Tests stub the network with `Req.Test` via the
-  `:llm_api_req_options` config. Only API-key and Ollama providers
-  work (`LlmApi.supported_provider_kinds/0`). An `anthropic_subscription`
+  `/api/chat`, or a LiteLLM proxy's `{endpoint}/v1/messages`). Runs
+  under `FrontSeat.TaskSupervisor`; the whole completion arrives as one
+  chunk + result. `send_message/2` is unsupported. `complete/4` is
+  exposed for synchronous multi-turn use (planning chat). Tests stub
+  the network with `Req.Test` via the `:llm_api_req_options` config.
+  Only API-key, Ollama, and LiteLLM providers work
+  (`LlmApi.supported_provider_kinds/0`). An `anthropic_subscription`
   credential is an OAuth token for the Claude Code harness and only
   drives ACP agents. The agent changeset enforces this: `Agents`
   resolves the selected provider's kind and passes it as
@@ -127,8 +128,12 @@ output — needs its own payload budget) and `agent_thought_chunk`
   - Harness launch commands come from the `:harnesses` config map
     (`%{claude_code: ["claude-agent-acp"], codex: ["codex", "acp"]}`),
     resolved against the server process's own PATH; provider credentials
-    are injected as env vars (`Agents.provider_env/1`). The Docker image
-    bundles the Claude harness — see `docs/configuration.md`.
+    are injected as env vars (`Agents.provider_env/1`) — `ANTHROPIC_API_KEY`
+    or `CLAUDE_CODE_OAUTH_TOKEN` for the two Anthropic kinds, and for
+    `:litellm` both `ANTHROPIC_AUTH_TOKEN` (the LiteLLM key) and
+    `ANTHROPIC_BASE_URL` (the LiteLLM endpoint), which repoints the Claude
+    Code harness at the proxy instead of api.anthropic.com. The Docker
+    image bundles the Claude harness — see `docs/configuration.md`.
   - Local subprocesses (harness ports and `terminal/*` commands alike)
     inherit the server's environment, so `FrontSeat.Executor.EnvScrub`
     strips FrontSeat-internal vars (`WORKSPACE_ROOT`, `DATABASE_URL`,
