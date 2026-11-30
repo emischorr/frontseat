@@ -31,28 +31,38 @@ defmodule FrontSeat.Repo.Migrations.UnifyProviderCredentialKeys do
   }
 
   def up do
-    ensure_vault_started()
-
-    Provider
-    |> Repo.all()
-    |> Enum.each(&rename_key(&1, @legacy_keys[&1.kind], "credential"))
+    with_vault(fn ->
+      Provider
+      |> Repo.all()
+      |> Enum.each(&rename_key(&1, @legacy_keys[&1.kind], "credential"))
+    end)
   end
 
   def down do
-    ensure_vault_started()
-
-    Provider
-    |> Repo.all()
-    |> Enum.each(&rename_key(&1, "credential", @legacy_keys[&1.kind]))
+    with_vault(fn ->
+      Provider
+      |> Repo.all()
+      |> Enum.each(&rename_key(&1, "credential", @legacy_keys[&1.kind]))
+    end)
   end
 
   # `mix ecto.migrate` boots only the repo, not the full `:front_seat`
   # supervision tree, so the Cloak vault GenServer that `config`'s custom
-  # Ecto type needs for decrypt/encrypt isn't running unless started here.
-  defp ensure_vault_started do
+  # Ecto type needs for decrypt/encrypt isn't running. Start it for this
+  # migration only and stop it afterwards: the `mix test` alias migrates in
+  # the same VM right before booting the app, whose supervisor refuses to
+  # start a vault that is already registered.
+  defp with_vault(fun) do
     case FrontSeat.Vault.start_link() do
-      {:ok, _pid} -> :ok
-      {:error, {:already_started, _pid}} -> :ok
+      {:ok, pid} ->
+        try do
+          fun.()
+        after
+          GenServer.stop(pid)
+        end
+
+      {:error, {:already_started, _pid}} ->
+        fun.()
     end
   end
 
