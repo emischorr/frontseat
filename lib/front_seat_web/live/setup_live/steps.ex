@@ -6,6 +6,7 @@ defmodule FrontSeatWeb.SetupLive.Steps do
 
   use FrontSeatWeb, :html
 
+  alias FrontSeat.Agents
   alias FrontSeatWeb.FormOptions
 
   @doc """
@@ -88,10 +89,20 @@ defmodule FrontSeatWeb.SetupLive.Steps do
       />
       <.input field={@form[:kind]} type="select" label="Backend" options={provider_kinds()} />
       <.input
+        :if={:endpoint in Agents.credential_fields(@form[:kind].value)}
+        field={@form[:endpoint]}
+        type="url"
+        label={endpoint_label(@form[:kind].value)}
+        placeholder={endpoint_placeholder(@form[:kind].value)}
+        autocomplete="off"
+        spellcheck="false"
+        required
+      />
+      <.input
+        :if={:credential in Agents.credential_fields(@form[:kind].value)}
         field={@form[:credential]}
-        type={credential_type(@form[:kind].value)}
+        type="password"
         label={credential_label(@form[:kind].value)}
-        placeholder={credential_placeholder(@form[:kind].value)}
         autocomplete="new-password"
         data-1p-ignore="true"
         data-lpignore="true"
@@ -274,7 +285,7 @@ defmodule FrontSeatWeb.SetupLive.Steps do
   defp roles, do: FormOptions.roles()
   defp drivers, do: FormOptions.drivers()
   defp harnesses, do: FormOptions.harnesses()
-  defp credential_type(kind), do: FormOptions.credential_type(kind)
+  defp endpoint_label(kind), do: FormOptions.endpoint_label(kind)
+  defp endpoint_placeholder(kind), do: FormOptions.endpoint_placeholder(kind)
   defp credential_label(kind), do: FormOptions.credential_label(kind)
-  defp credential_placeholder(kind), do: FormOptions.credential_placeholder(kind)
 end

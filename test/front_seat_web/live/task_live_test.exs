@@ -1286,7 +1286,7 @@ defmodule FrontSeatWeb.TaskLiveTest do
         FrontSeat.Agents.create_provider(%{
           name: "Sub #{System.unique_integer([:positive])}",
           kind: :anthropic_subscription,
-          config: %{"oauth_token" => "t"}
+          config: %{"credential" => "t"}
         })
 
       {:ok, _run} =

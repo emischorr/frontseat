@@ -61,7 +61,7 @@ anthropic =
         Agents.create_provider(%{
           name: "Anthropic API",
           kind: :anthropic_api,
-          config: %{"api_key" => System.get_env("ANTHROPIC_API_KEY", "replace-me")}
+          config: %{"credential" => System.get_env("ANTHROPIC_API_KEY", "replace-me")}
         })
 
       provider

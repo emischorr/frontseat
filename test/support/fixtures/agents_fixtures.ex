@@ -11,7 +11,7 @@ defmodule FrontSeat.AgentsFixtures do
       |> Enum.into(%{
         name: "provider-#{System.unique_integer([:positive])}",
         kind: :anthropic_api,
-        config: %{"api_key" => "sk-test"}
+        config: %{"credential" => "sk-test"}
       })
       |> Agents.create_provider()
 

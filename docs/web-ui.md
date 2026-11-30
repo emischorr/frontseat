@@ -1,4 +1,4 @@
-# Web UI (last updated: 2026-11-14, UI settings)
+# Web UI (last updated: 2026-11-30, LiteLLM provider)
 
 The web layer: the Kanban board, the task page, and the settings
 area — all LiveViews. Product spec §13 is the target; this note maps
@@ -93,8 +93,12 @@ raising. `Agents.provider_usage/1`, `Agents.agent_usage/1`,
 load-bearing; the disabled button is only the explanation.
 
 **Secrets never reach the browser.** The providers page reduces each row
-to `%{credential_set?: bool}` before it hits an assign, because
-`providers.config` decrypts on load. The project env store lists through
+to `%{endpoint:, shows_credential?: bool, credential_set?: bool}` before
+it hits an assign, because `providers.config` decrypts on load. A kind's
+`Agents.credential_fields/1` says which of the two independent config
+values (`endpoint`, `credential`) it actually uses — Ollama is
+endpoint-only, the API-key and subscription kinds are credential-only,
+and LiteLLM (a backend URL plus its key) shows both. The project env store lists through
 `Projects.list_env_keys/1`, which decrypts nothing — it hands back
 `value: nil` for entries marked secret (the default) and the real value
 for entries an operator chose to leave unencrypted, so those can be shown

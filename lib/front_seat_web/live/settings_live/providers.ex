@@ -3,9 +3,10 @@ defmodule FrontSeatWeb.SettingsLive.Providers do
   Model backends and their encrypted credentials.
 
   The form is params-backed rather than changeset-backed on purpose:
-  `credential` is not a schema field, and `providers.config` decrypts on load,
-  so the stored secret must never reach an assign. The list works from a
-  reduced summary that carries only whether a credential is set.
+  `endpoint` and `credential` are not schema fields, and `providers.config`
+  decrypts on load, so the stored secret must never reach an assign. The
+  list works from a reduced summary that carries only whether a credential
+  is set.
   """
 
   use FrontSeatWeb, :live_view
@@ -29,7 +30,12 @@ defmodule FrontSeatWeb.SettingsLive.Providers do
     {:noreply,
      socket
      |> assign(provider: %Provider{})
-     |> assign_form(%{"name" => "", "kind" => "anthropic_api", "credential" => ""})}
+     |> assign_form(%{
+       "name" => "",
+       "kind" => "anthropic_api",
+       "endpoint" => "",
+       "credential" => ""
+     })}
   end
 
   def handle_params(%{"id" => id}, _uri, %{assigns: %{live_action: :edit}} = socket) do
@@ -41,6 +47,7 @@ defmodule FrontSeatWeb.SettingsLive.Providers do
      |> assign_form(%{
        "name" => provider.name,
        "kind" => to_string(provider.kind),
+       "endpoint" => "",
        "credential" => ""
      })}
   end
@@ -58,6 +65,7 @@ defmodule FrontSeatWeb.SettingsLive.Providers do
     attrs = %{
       name: Map.get(params, "name"),
       kind: Map.get(params, "kind", "anthropic_api"),
+      endpoint: Map.get(params, "endpoint", ""),
       credential: Map.get(params, "credential", "")
     }
 
@@ -74,8 +82,7 @@ defmodule FrontSeatWeb.SettingsLive.Providers do
          |> load_providers()}
 
       {:error, changeset} ->
-        errors = changeset.errors |> rename_error(:config, :credential)
-        {:noreply, assign_form(socket, params, errors)}
+        {:noreply, assign_form(socket, params, changeset.errors)}
     end
   end
 
@@ -123,8 +130,11 @@ defmodule FrontSeatWeb.SettingsLive.Providers do
                   <.badge variant={:neutral}>{FormOptions.provider_kind_label(provider.kind)}</.badge>
                 </:badges>
                 <:meta>
-                  <.secret_value :if={provider.secret?} set?={provider.credential_set?} />
-                  <.badge :if={!provider.secret? and !provider.credential_set?} variant={:warn}>
+                  <.secret_value :if={provider.shows_credential?} set?={provider.credential_set?} />
+                  <.badge
+                    :if={provider.endpoint in [nil, ""] and not provider.shows_credential?}
+                    variant={:warn}
+                  >
                     No endpoint
                   </.badge>
                 </:meta>
@@ -164,8 +174,19 @@ defmodule FrontSeatWeb.SettingsLive.Providers do
             options={FormOptions.provider_kinds()}
           />
           <.input
+            :if={:endpoint in Agents.credential_fields(@form[:kind].value)}
+            field={@form[:endpoint]}
+            type="url"
+            label={FormOptions.endpoint_label(@form[:kind].value)}
+            placeholder={endpoint_placeholder(@live_action, @form[:kind].value)}
+            autocomplete="off"
+            spellcheck="false"
+            required={@live_action == :new}
+          />
+          <.input
+            :if={:credential in Agents.credential_fields(@form[:kind].value)}
             field={@form[:credential]}
-            type={FormOptions.credential_type(@form[:kind].value)}
+            type="password"
             label={FormOptions.credential_label(@form[:kind].value)}
             placeholder={credential_placeholder(@live_action, @form[:kind].value)}
             autocomplete="new-password"
@@ -242,13 +263,13 @@ defmodule FrontSeatWeb.SettingsLive.Providers do
             </script>
           </div>
           <p :if={kind_changed?(@provider, @form[:kind].value)} class="mb-4 text-[12px] text-warn">
-            A different backend stores its credential under a different key — enter a new one.
+            A different backend needs its own values — fill in what's shown above.
           </p>
           <p
             :if={@live_action == :edit and not kind_changed?(@provider, @form[:kind].value)}
             class="mb-4 text-[12px] text-text3"
           >
-            Leave blank to keep the stored credential. It is never sent to the browser.
+            Leave a field blank to keep its stored value. Nothing is ever sent to the browser.
           </p>
           <p :if={@live_action == :new} class="mb-4 text-[12px] text-text3">
             Stored encrypted with this instance's <code class="font-mono">ENCRYPTION_KEY</code>.
@@ -272,17 +293,16 @@ defmodule FrontSeatWeb.SettingsLive.Providers do
   defp load_providers(socket) do
     providers =
       Enum.map(Agents.list_providers(), fn provider ->
-        key = Agents.credential_key(provider.kind)
-        secret? = FormOptions.secret_credential?(provider.kind)
-        credential = Map.get(provider.config || %{}, key)
+        fields = Agents.credential_fields(provider.kind)
+        config = provider.config || %{}
 
         %{
           id: provider.id,
           name: provider.name,
           kind: provider.kind,
-          secret?: secret?,
-          credential_set?: credential not in [nil, ""],
-          endpoint: if(not secret?, do: credential),
+          endpoint: if(:endpoint in fields, do: config["endpoint"]),
+          shows_credential?: :credential in fields,
+          credential_set?: config["credential"] not in [nil, ""],
           used_by: Agents.provider_usage(provider.id)
         }
       end)
@@ -309,15 +329,11 @@ defmodule FrontSeatWeb.SettingsLive.Providers do
 
   defp kind_changed?(_provider, _selected), do: false
 
-  defp credential_placeholder(:edit, _kind), do: "Leave blank to keep the stored credential"
-  defp credential_placeholder(_action, kind), do: FormOptions.credential_placeholder(kind)
+  defp endpoint_placeholder(:edit, _kind), do: "Leave blank to keep the stored endpoint"
+  defp endpoint_placeholder(_action, kind), do: FormOptions.endpoint_placeholder(kind)
 
-  defp rename_error(errors, from, to) do
-    Enum.map(errors, fn
-      {^from, error} -> {to, error}
-      other -> other
-    end)
-  end
+  defp credential_placeholder(:edit, _kind), do: "Leave blank to keep the stored credential"
+  defp credential_placeholder(_action, _kind), do: nil
 
   # Unset defaults to midnight UTC rather than blank: it's the value
   # closest to the pre-feature behavior (no probe ever suppressed, since

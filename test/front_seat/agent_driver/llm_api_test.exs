@@ -23,7 +23,7 @@ defmodule FrontSeat.AgentDriver.LlmApiTest do
 
   describe "anthropic_api" do
     test "returns content and usage from a messages response" do
-      provider = provider_fixture(%{kind: :anthropic_api, config: %{"api_key" => "sk-x"}})
+      provider = provider_fixture(%{kind: :anthropic_api, config: %{"credential" => "sk-x"}})
 
       agent =
         agent_fixture(%{
@@ -62,7 +62,7 @@ defmodule FrontSeat.AgentDriver.LlmApiTest do
 
   describe "openai" do
     test "returns content and usage from a chat completion" do
-      provider = provider_fixture(%{kind: :openai, config: %{"api_key" => "sk-oai"}})
+      provider = provider_fixture(%{kind: :openai, config: %{"credential" => "sk-oai"}})
 
       agent =
         agent_fixture(%{provider_id: provider.id, driver: :llm_api, model_variant: "gpt-5"})
@@ -113,9 +113,45 @@ defmodule FrontSeat.AgentDriver.LlmApiTest do
     end
   end
 
+  describe "litellm" do
+    test "hits the configured endpoint's messages path with a bearer token" do
+      provider =
+        provider_fixture(%{
+          kind: :litellm,
+          config: %{"endpoint" => "http://litellm.local:4000", "credential" => "sk-lite"}
+        })
+
+      agent =
+        agent_fixture(%{
+          provider_id: provider.id,
+          driver: :llm_api,
+          model_variant: "claude-sonnet-5",
+          system_prompt: "Be terse."
+        })
+
+      stub_response(fn conn ->
+        assert conn.host == "litellm.local"
+        assert conn.request_path == "/v1/messages"
+        assert ["Bearer sk-lite"] = Plug.Conn.get_req_header(conn, "authorization")
+
+        Req.Test.json(conn, %{
+          "content" => [%{"type" => "text", "text" => "Hi there"}],
+          "usage" => %{"input_tokens" => 10, "output_tokens" => 5}
+        })
+      end)
+
+      {:ok, handle} = LlmApi.start_run(nil, agent, nil, "Say hi")
+      {_events, result} = await_events(handle)
+
+      assert result.status == :ok
+      assert result.content == "Hi there"
+      assert result.usage.total_tokens == 15
+    end
+  end
+
   describe "errors" do
     test "http errors produce an error result, not a crash" do
-      provider = provider_fixture(%{kind: :anthropic_api, config: %{"api_key" => "sk-x"}})
+      provider = provider_fixture(%{kind: :anthropic_api, config: %{"credential" => "sk-x"}})
       agent = agent_fixture(%{provider_id: provider.id, driver: :llm_api})
 
       stub_response(fn conn ->
@@ -134,7 +170,7 @@ defmodule FrontSeat.AgentDriver.LlmApiTest do
 
   describe "message history" do
     test "a message list is passed through for multi-turn chats" do
-      provider = provider_fixture(%{kind: :anthropic_api, config: %{"api_key" => "sk-x"}})
+      provider = provider_fixture(%{kind: :anthropic_api, config: %{"credential" => "sk-x"}})
       agent = agent_fixture(%{provider_id: provider.id, driver: :llm_api})
 
       stub_response(fn conn ->

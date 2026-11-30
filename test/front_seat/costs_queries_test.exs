@@ -64,7 +64,7 @@ defmodule FrontSeat.CostsQueriesTest do
       FrontSeat.Agents.create_provider(%{
         name: "Sub #{System.unique_integer([:positive])}",
         kind: :anthropic_subscription,
-        config: %{"oauth_token" => "t"}
+        config: %{"credential" => "t"}
       })
 
     record_run!(task.id, %{
