@@ -51,6 +51,10 @@ defmodule FrontSeat.Runtime.TaskRunnerTest do
     test "falls back to inspect for unrecognized reasons" do
       assert TaskRunner.dispatch_error(:invalid_state) == ":invalid_state"
     end
+
+    test "names a failure copying attached images into the workspace" do
+      assert TaskRunner.dispatch_error({:stage_images, :enospc}) =~ "attached images"
+    end
   end
 
   describe "dispatch_error/1 with a remote failure" do

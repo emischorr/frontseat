@@ -17,6 +17,7 @@ defmodule FrontSeatWeb.TaskLive do
   alias FrontSeat.Findings.Report
   alias FrontSeat.Git
   alias FrontSeat.Git.DiffFile
+  alias FrontSeat.Images
   alias FrontSeat.License
   alias FrontSeat.Planning
   alias FrontSeat.Preview
@@ -100,13 +101,52 @@ defmodule FrontSeatWeb.TaskLive do
             tick_timer: nil,
             now: DateTime.utc_now(),
             container_licensed?: License.feature_enabled?(:container_execution_env),
-            board_column: nil
+            board_column: nil,
+            viewing_image_id: nil
+          )
+          |> allow_upload(:images,
+            accept: ~w(.jpg .jpeg .png .gif),
+            max_entries: 10,
+            max_file_size: Application.fetch_env!(:front_seat, :image_max_bytes),
+            auto_upload: true,
+            progress: &handle_progress/3
           )
           |> load_task()
           |> stream_configure(:feed, dom_id: &"agent-block-#{&1.id}")
           |> load_feed()
 
         {:ok, socket}
+    end
+  end
+
+  # Consumes each upload entry as soon as it finishes — `auto_upload`
+  # means there is no submit button to wait for, and a dropped file
+  # should attach (and start thumbnailing) the moment the browser is
+  # done sending it.
+  def handle_progress(:images, entry, socket) do
+    if entry.done? do
+      {data, filename} =
+        consume_uploaded_entry(socket, entry, fn %{path: path} ->
+          {:ok, {File.read!(path), entry.client_name}}
+        end)
+
+      socket =
+        case Images.attach_upload(
+               socket.assigns.current_scope,
+               socket.assigns.task,
+               data,
+               filename
+             ) do
+          {:ok, image} ->
+            stream_insert(socket, :task_images, image, at: 0)
+
+          {:error, reason} ->
+            put_flash(socket, :error, FlashMessages.image_error(reason))
+        end
+
+      {:noreply, socket}
+    else
+      {:noreply, socket}
     end
   end
 
@@ -369,7 +409,23 @@ defmodule FrontSeatWeb.TaskLive do
   # board broadcast, an agent event — would otherwise leave the form open
   # over stale values.
   def handle_event("toggle_edit", _params, socket) do
-    {:noreply, assign(socket, editing?: !socket.assigns.editing?) |> reset_edit_form()}
+    editing? = !socket.assigns.editing?
+    socket = socket |> assign(editing?: editing?) |> reset_edit_form()
+
+    # The image gallery lives inside this `:if`-gated form, so it was
+    # never actually on screen while editing was off — streams are
+    # pruned after every render regardless, so there is nothing left to
+    # insert once the container appears unless it's re-streamed here
+    # (same reason the `:feed` stream gets rebuilt on tab switch).
+    socket =
+      if editing?,
+        do:
+          stream(socket, :task_images, Images.list_task_images(socket.assigns.task.id),
+            reset: true
+          ),
+        else: socket
+
+    {:noreply, socket}
   end
 
   def handle_event("validate_edit", %{"task" => params}, socket) do
@@ -389,6 +445,27 @@ defmodule FrontSeatWeb.TaskLive do
       {:error, changeset} ->
         {:noreply, assign(socket, edit_form: to_form(changeset))}
     end
+  end
+
+  def handle_event("delete_image", %{"id" => image_id}, socket) do
+    case Images.remove_from_task(socket.assigns.current_scope, socket.assigns.task, image_id) do
+      {:ok, image} ->
+        {:noreply, stream_delete(socket, :task_images, image)}
+
+      {:error, :not_found} ->
+        {:noreply, socket}
+
+      {:error, reason} ->
+        {:noreply, put_flash(socket, :error, FlashMessages.image_error(reason))}
+    end
+  end
+
+  def handle_event("view_image", %{"id" => image_id}, socket) do
+    {:noreply, assign(socket, viewing_image_id: image_id)}
+  end
+
+  def handle_event("close_image_overlay", _params, socket) do
+    {:noreply, assign(socket, viewing_image_id: nil)}
   end
 
   def handle_event("delete_task", _params, socket) do
@@ -762,6 +839,7 @@ defmodule FrontSeatWeb.TaskLive do
         (planning? && Agents.eligible_reviewers(task.work_type, project.id)) || [],
       repositories: (planning? && Projects.list_repositories(project.id)) || []
     )
+    |> stream(:task_images, Images.list_task_images(task.id), reset: true)
     |> maybe_reset_edit_form()
     |> load_planners(task, project.id, planning?)
     |> NavContext.put_stats(Costs.project_spend_month(project.id))
@@ -1365,6 +1443,13 @@ defmodule FrontSeatWeb.TaskLive do
     put_flash(socket, :error, FlashMessages.finalize_error(reason))
   end
 
+  # Not state-bearing: the task row itself doesn't change, only the
+  # one thumbnail. A targeted stream_insert re-renders just that row
+  # instead of reloading the whole page around it.
+  defp ingest_event(socket, {:image_ready, image_id}) do
+    stream_insert(socket, :task_images, Images.get_image!(image_id))
+  end
+
   defp ingest_event(socket, _event), do: socket
 
   @state_bearing_events [
@@ -1519,6 +1604,9 @@ defmodule FrontSeatWeb.TaskLive do
           eligible_reviewers={@eligible_reviewers}
           edit_form={@edit_form}
           editing?={@editing?}
+          uploads={@uploads}
+          task_images={@streams.task_images}
+          viewing_image_id={@viewing_image_id}
           show_feedback?={@show_feedback?}
           finalize_mode={@finalize_mode}
           project_finalize_mode={@project_finalize_mode}

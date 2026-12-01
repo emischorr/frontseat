@@ -1,5 +1,6 @@
 defmodule FrontSeatWeb.TaskLiveTest do
   use FrontSeatWeb.ConnCase, async: true
+  use Oban.Testing, repo: FrontSeat.Repo
 
   # Requeue actions kick the real scheduler, whose TaskRunner exits on
   # the DB sandbox outside this test's ownership — expected noise.
@@ -8,12 +9,16 @@ defmodule FrontSeatWeb.TaskLiveTest do
   import Phoenix.LiveViewTest
   import FrontSeat.AgentsFixtures
   import FrontSeat.GitHelpers
+  import FrontSeat.ImagesFixtures
   import FrontSeat.ProjectsFixtures
   import FrontSeat.TasksFixtures
 
   alias FrontSeat.AgentFeed
   alias FrontSeat.Executor.LocalSubprocess
   alias FrontSeat.Findings.Finding
+  alias FrontSeat.ImageStore
+  alias FrontSeat.Images
+  alias FrontSeat.Images.ThumbnailWorker
   alias FrontSeat.Repo
   alias FrontSeat.Reviews.Review
   alias FrontSeat.Tasks
@@ -311,6 +316,82 @@ defmodule FrontSeatWeb.TaskLiveTest do
 
       assert [%{id: reviewer_id}] = Tasks.reviewers(task.id)
       assert reviewer_id == reviewer.id
+    end
+  end
+
+  describe "image attachments" do
+    defp png_upload(name) do
+      data = png_bytes()
+      %{name: name, content: data, size: byte_size(data), type: "image/png"}
+    end
+
+    test "dropping an image attaches it and shows a pending thumbnail", %{conn: conn} do
+      project = project_fixture()
+      task = task_fixture(project.id)
+
+      {:ok, view, _html} = live(conn, task_path(project, task))
+      view |> element("#toggle-edit") |> render_click()
+
+      upload = file_input(view, "#task-edit-form", :images, [png_upload("shot.png")])
+      render_upload(upload, "shot.png")
+
+      [image] = Images.list_task_images(task.id)
+      assert image.filename == "shot.png"
+      assert image.status == :pending
+      assert has_element?(view, "#task-images")
+      refute has_element?(view, "#task-images img")
+    end
+
+    test "a processed image's thumbnail appears once the Oban job runs", %{conn: conn} do
+      project = project_fixture()
+      task = task_fixture(project.id)
+
+      {:ok, view, _html} = live(conn, task_path(project, task))
+      view |> element("#toggle-edit") |> render_click()
+
+      upload = file_input(view, "#task-edit-form", :images, [png_upload("shot.png")])
+      render_upload(upload, "shot.png")
+
+      [image] = Images.list_task_images(task.id)
+      assert :ok = perform_job(ThumbnailWorker, %{image_id: image.id, task_id: task.id})
+
+      assert render(view) =~ "/images/#{image.id}/thumbnail"
+    end
+
+    test "clicking a ready thumbnail opens the overlay, clicking it again closes it", %{
+      conn: conn
+    } do
+      project = project_fixture()
+      task = task_fixture(project.id)
+      image = image_fixture(task)
+      {:ok, _image} = Images.mark_processed(image.id, 4, 4, 100, image.storage_key)
+
+      {:ok, view, _html} = live(conn, task_path(project, task))
+      view |> element("#toggle-edit") |> render_click()
+
+      refute has_element?(view, "#image-overlay")
+
+      view |> element("button[phx-click='view_image']") |> render_click()
+      assert has_element?(view, "#image-overlay")
+
+      view |> element("#image-overlay") |> render_click()
+      refute has_element?(view, "#image-overlay")
+    end
+
+    test "deleting an image removes it from the task and the filesystem", %{conn: conn} do
+      project = project_fixture()
+      task = task_fixture(project.id)
+      image = image_fixture(task)
+
+      {:ok, view, _html} = live(conn, task_path(project, task))
+      view |> element("#toggle-edit") |> render_click()
+
+      view
+      |> element("button[phx-click='delete_image']")
+      |> render_click()
+
+      assert Images.list_task_images(task.id) == []
+      assert {:error, _reason} = ImageStore.impl().get(image.storage_key)
     end
   end
 

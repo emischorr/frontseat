@@ -204,6 +204,8 @@ defmodule FrontSeatWeb.Router do
     # A download is a controller response, not a LiveView render, so it
     # sits outside the `live_session` — same pipeline, same gates.
     get "/projects/:project_id/tasks/:id/artifact", TaskArtifactController, :download
+    get "/projects/:project_id/tasks/:id/images/:image_id", ImageController, :show
+    get "/projects/:project_id/tasks/:id/images/:image_id/thumbnail", ImageController, :thumbnail
   end
 
   ## Preview proxy

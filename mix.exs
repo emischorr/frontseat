@@ -71,6 +71,8 @@ defmodule FrontSeat.MixProject do
       {:mdex, "~> 0.13"},
       {:oban, "~> 2.19"},
       {:cloak_ecto, "~> 1.3"},
+      # Thumbnailing for task image attachments (libvips/Vix bindings).
+      {:image, "~> 0.75"},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:telemetry_metrics, "~> 1.0"},
       {:telemetry_poller, "~> 1.0"},
