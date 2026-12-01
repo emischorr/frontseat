@@ -1,7 +1,7 @@
-# Matches .tool-versions and the prod Dockerfile's pins (Elixir 1.20.3 /
-# Erlang 28.5.0.5). Debian rather than prod's Alpine: glibc, apt, and
+# Matches .tool-versions and the prod Dockerfile's pins (Elixir 1.20.5 /
+# Erlang 29.1.3). Debian rather than prod's Alpine: glibc, apt, and
 # script(1) for FrontSeat's PTY terminal come for free in a dev image.
-FROM hexpm/elixir:1.20.3-erlang-28.5.0.5-debian-trixie-20260803
+FROM hexpm/elixir:1.20.5-erlang-29.1.3-debian-trixie-20261123
 
 # git: deps (heroicons is a git dep) and the product's own workflow;
 # build-essential: the bcrypt_elixir NIF; inotify-tools: Phoenix live

@@ -58,7 +58,7 @@ are prewarmed into the image at `$MIX_DEPS_PATH` (`/opt/deps`, **not**
 `mix ecto.migrate`. Do **not** open a task by running `mix setup` or
 `mix deps.get` — only after you change `mix.exs` / `mix.lock`.
 
-Toolchain is pinned in `.tool-versions` (Erlang 28.5.0.5, Elixir 1.20.3-otp-28). Secrets for local dev live in `.envrc` (gitignored, direnv).
+Toolchain is pinned in `.tool-versions` (Erlang 29.1.3, Elixir 1.20.5-otp-29). Secrets for local dev live in `.envrc` (gitignored, direnv).
 
 ## Design principles
 

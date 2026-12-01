@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   precommit:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     env:
       MIX_ENV: test
@@ -69,7 +69,7 @@ jobs:
   # live outside `mix precommit` so Elixir contributors need no Python. 3.9
   # is the floor (macOS command-line tools ship it).
   cli:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     strategy:
       matrix:
