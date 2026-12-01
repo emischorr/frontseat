@@ -43,6 +43,7 @@ services:
       # ALLOWED_HOSTS: "192.168.1.50, frontseat.local"
       # Must live under the bind mount below — see "The data directory" in docs/deployment.md.
       WORKSPACE_ROOT: ${DATA_ROOT:?set DATA_ROOT in .env — see .env.example}/workspace
+      IMAGE_STORAGE_PATH: ${DATA_ROOT}/images
       HOME: ${DATA_ROOT}/home
       # Optional; without it the community tier runs — see docs/licensing.md.
       # LICENSE_KEY: ${LICENSE_KEY}

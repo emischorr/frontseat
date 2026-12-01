@@ -32,6 +32,7 @@ defmodule FrontSeat.Runtime.TaskRunner do
   alias FrontSeat.Executor
   alias FrontSeat.Findings
   alias FrontSeat.Git
+  alias FrontSeat.Images
   alias FrontSeat.Runtime.RunSupervisor
   alias FrontSeat.Tasks
   alias FrontSeat.Tasks.Task
@@ -207,6 +208,10 @@ defmodule FrontSeat.Runtime.TaskRunner do
     "could not prepare the workspace: #{inspect(reason)}"
   end
 
+  def dispatch_error({:stage_images, reason}) do
+    "could not copy attached images into the workspace: #{inspect(reason)}"
+  end
+
   def dispatch_error(reason), do: inspect(reason)
 
   # A rework prompt (`next_prompt`, set by request-changes) is the
@@ -225,7 +230,21 @@ defmodule FrontSeat.Runtime.TaskRunner do
 
     #{if task.spec, do: "## Spec / acceptance criteria\n\n#{task.spec}", else: ""}
     #{Findings.decisions_block(task.id)}\
+    #{attached_images_block(task.id)}\
     """
+  end
+
+  # Mirrors where `stage_images/2` puts the files — relative paths the
+  # agent can open directly from the workspace root.
+  defp attached_images_block(task_id) do
+    case Images.list_task_images(task_id) do
+      [] ->
+        ""
+
+      images ->
+        paths = Enum.map_join(images, "\n", &"- .frontseat/images/#{&1.filename}")
+        "\n## Attached images\n\n#{paths}\n"
+    end
   end
 
   ## GenServer callbacks
@@ -248,6 +267,7 @@ defmodule FrontSeat.Runtime.TaskRunner do
     with {:ok, task} <- Tasks.begin_dispatch(task),
          :ok <- driver.preflight(agent, Executor.for_task(task)),
          {:ok, context} <- provision(task),
+         :ok <- stage_images(task, context),
          task = Tasks.get_task!(task.id),
          {:ok, handle} <- driver.start_run(task, agent, context, build_prompt(task)),
          {:ok, task} <- Tasks.mark_executing(task) do
@@ -770,6 +790,17 @@ defmodule FrontSeat.Runtime.TaskRunner do
     case Executor.for_task(task).provision(task) do
       {:ok, context} -> {:ok, context}
       {:error, reason} -> {:error, {:provision, reason}}
+    end
+  end
+
+  # Runs on every dispatch, not only the first — naturally idempotent
+  # (same bytes, same path), which is what covers both "stage at task
+  # start" and "stage again once the workspace is re-provisioned"
+  # without telling a fresh worktree apart from a reused one.
+  defp stage_images(task, context) do
+    case Images.stage_into_workspace(task.id, task.target, context.path) do
+      :ok -> :ok
+      {:error, reason} -> {:error, {:stage_images, reason}}
     end
   end
 

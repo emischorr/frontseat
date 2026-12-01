@@ -122,6 +122,26 @@ defmodule FrontSeatWeb.FlashMessages do
 
   def delete_error(other), do: "Delete failed: #{inspect(other)}"
 
+  @doc """
+  Explains why an image could not be attached to, or removed from, a
+  task.
+  """
+  @spec image_error(term()) :: String.t()
+  def image_error(:unsupported_content_type),
+    do: "Only JPEG, PNG, and GIF images are supported."
+
+  def image_error(:too_large), do: "That image is larger than this instance allows."
+
+  def image_error(:duplicate_filename),
+    do: "An image with that filename is already attached — rename it and try again."
+
+  def image_error(:unauthorized), do: transition_error(:unauthorized)
+
+  def image_error(:invalid_state),
+    do: "Images can only be attached or removed while the task is in Planning."
+
+  def image_error(other), do: "Could not attach that image: #{inspect(other)}"
+
   defp usage_summary(usage) do
     [
       {usage[:tasks], "task", "tasks"},

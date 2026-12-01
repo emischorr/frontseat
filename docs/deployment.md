@@ -36,7 +36,7 @@ unencrypted. Put a proxy in front, or keep it on a private network.
 | Bundled harness | `@agentclientprotocol/claude-agent-acp` at `/opt/harness` (on `PATH`) for **local** execution. The container-execution harness is not baked in — a runtime directory is staged into the workspace over the docker socket on the first container run per libc flavor (ADR-0007). Codex is bring-your-own, local-only |
 | Docker CLI | `docker-cli` (no daemon) — drives sibling task containers through the mounted socket |
 | Entrypoints | `/app/bin/server` (default `CMD`) and `/app/bin/migrate` |
-| Mutable state | `$DATA_ROOT/home` (`HOME`) and `$DATA_ROOT/workspace` (`WORKSPACE_ROOT`); the image defaults to `/data/*`, which the compose stack overrides to follow the `DATA_ROOT` bind |
+| Mutable state | `$DATA_ROOT/home` (`HOME`), `$DATA_ROOT/workspace` (`WORKSPACE_ROOT`), and `$DATA_ROOT/images` (`IMAGE_STORAGE_PATH`); the image defaults to `/data/*`, which the compose stack overrides to follow the `DATA_ROOT` bind |
 
 `/app/bin/migrate` evals `FrontSeat.Release.migrate/0`
 (`lib/front_seat/release.ex`), which runs every pending migration for each repo
@@ -91,10 +91,11 @@ step.
 
 The `app` service bind-mounts the host directory `DATA_ROOT` (set in `.env`)
 into the container **at the identical path**. It holds the agent harness's
-configuration and session state (`$DATA_ROOT/home`, the container's `HOME`)
-and every base clone, task worktree, and task folder
+configuration and session state (`$DATA_ROOT/home`, the container's `HOME`),
+every base clone, task worktree, and task folder
 (`$DATA_ROOT/workspace`, `WORKSPACE_ROOT`) — including work that hasn't been
-merged yet. No preparation needed: a missing bind source is auto-created by
+merged yet — and uploaded task image attachments
+(`$DATA_ROOT/images`, `IMAGE_STORAGE_PATH`). No preparation needed: a missing bind source is auto-created by
 the daemon, and the image's entrypoint hands the directory to the app user
 (uid 1000) before dropping privileges — see [The image](#the-image). What
 lands on disk is owned by uid 1000, which on a typical single-admin host is
