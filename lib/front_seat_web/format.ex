@@ -173,16 +173,23 @@ defmodule FrontSeatWeb.Format do
   defp pad(n) when n < 10, do: "0#{n}"
   defp pad(n), do: Integer.to_string(n)
 
-  @doc "Relative time against now, e.g. `\"3m ago\"`."
-  @spec relative(DateTime.t() | NaiveDateTime.t() | nil) :: String.t()
-  def relative(nil), do: "—"
+  @doc """
+  Relative time against `now` (defaults to the current time), e.g.
+  `"3m ago"`. Callers that re-render on a timer pass an explicit `now`
+  so the text advances with that timer instead of only on the next
+  unrelated render.
+  """
+  @spec relative(DateTime.t() | NaiveDateTime.t() | nil, DateTime.t()) :: String.t()
+  def relative(at, now \\ DateTime.utc_now())
 
-  def relative(%NaiveDateTime{} = naive) do
-    naive |> DateTime.from_naive!("Etc/UTC") |> relative()
+  def relative(nil, _now), do: "—"
+
+  def relative(%NaiveDateTime{} = naive, now) do
+    naive |> DateTime.from_naive!("Etc/UTC") |> relative(now)
   end
 
-  def relative(%DateTime{} = at) do
-    seconds = DateTime.diff(DateTime.utc_now(), at)
+  def relative(%DateTime{} = at, now) do
+    seconds = DateTime.diff(now, at)
 
     cond do
       seconds < 60 -> "just now"

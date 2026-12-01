@@ -9,6 +9,7 @@ defmodule FrontSeat.TasksFixtures do
   alias FrontSeat.Repo
   alias FrontSeat.Tasks
   alias FrontSeat.Tasks.TaskStateTransition
+  alias FrontSeat.Tasks.TaskStep
 
   def task_fixture(project_id, attrs \\ %{}) do
     {:ok, task} =
@@ -89,6 +90,21 @@ defmodule FrontSeat.TasksFixtures do
       task_id: task.id,
       from_state: from_state,
       to_state: to_state,
+      inserted_at: DateTime.truncate(at, :second)
+    })
+  end
+
+  @doc """
+  Backdates a `:run` audit step directly, for tests that need to control
+  when a task's current run truly started independently of `updated_at`.
+  """
+  def put_run_started_at!(task, at) do
+    Repo.insert!(%TaskStep{
+      task_id: task.id,
+      kind: :run,
+      executor_type: :agent,
+      executor_name: "agent",
+      summary: "run started",
       inserted_at: DateTime.truncate(at, :second)
     })
   end

@@ -44,6 +44,19 @@ defmodule FrontSeatWeb.FormatTest do
     end
   end
 
+  describe "relative/2" do
+    test "defaults to the current time when no reference is given" do
+      assert Format.relative(DateTime.add(DateTime.utc_now(), -300, :second)) == "5m ago"
+    end
+
+    test "measures against an explicit reference instead of the real clock" do
+      at = ~U[2026-08-11 14:00:00Z]
+      now = DateTime.add(at, 300, :second)
+
+      assert Format.relative(at, now) == "5m ago"
+    end
+  end
+
   describe "absolute/1" do
     test "nothing to show" do
       assert Format.absolute(nil) == "—"
