@@ -149,6 +149,10 @@ defmodule FrontSeatWeb.BoardLive do
     {:noreply, load_board(socket)}
   end
 
+  def handle_info(:tick, socket) do
+    {:noreply, reschedule_tick(socket)}
+  end
+
   def handle_info(_other, socket), do: {:noreply, socket}
 
   defp close_schedule(socket), do: assign(socket, scheduling_task: nil, schedule_form: nil)
@@ -168,6 +172,7 @@ defmodule FrontSeatWeb.BoardLive do
     tasks = board |> Map.values() |> List.flatten()
     task_ids = Enum.map(tasks, & &1.id)
     review_ids = Enum.map(board.review, & &1.id)
+    running_ids = Enum.map(board.running, & &1.id)
 
     # A task waiting on its own clock is not in line behind anything,
     # so it takes no position — numbering it would leave gaps in the
@@ -191,9 +196,26 @@ defmodule FrontSeatWeb.BoardLive do
       # Live-process truth, not task state: surveys write nothing to the
       # row, so the board reads the registry on every (re)load.
       surveying: MapSet.new(LiveRuns.surveying_task_ids()),
-      agents: Map.new(Agents.list_agents(project.id), &{&1.id, &1})
+      agents: Map.new(Agents.list_agents(project.id), &{&1.id, &1}),
+      run_started_ats: Tasks.run_started_ats(running_ids)
     )
     |> NavContext.put_stats(Costs.project_spend_month(project.id))
+    |> reschedule_tick()
+  end
+
+  # Ticks the "running · since …" badges forward without re-querying the
+  # board — only `now` changes, so the diff touches just that text.
+  # Scheduled only while a run is actually executing; a reload (board
+  # change, reconnect) replaces rather than stacks the timer.
+  defp reschedule_tick(socket) do
+    if timer = socket.assigns[:tick_timer], do: Process.cancel_timer(timer)
+
+    timer =
+      if connected?(socket) and
+           Enum.any?(socket.assigns.board.running, &(&1.run_state == :executing)),
+         do: Process.send_after(self(), :tick, 30_000)
+
+    assign(socket, tick_timer: timer, now: DateTime.utc_now())
   end
 
   defp assign_new_task_form(socket, params) do
@@ -467,7 +489,9 @@ defmodule FrontSeatWeb.BoardLive do
       :review_verdicts,
       :reviewer_counts,
       :done_notes,
-      :surveying
+      :surveying,
+      :run_started_ats,
+      :now
     ])
   end
 
@@ -644,6 +668,12 @@ defmodule FrontSeatWeb.BoardLive do
   end
 
   defp card_footer(%{column: :running} = assigns) do
+    # The step audit trail, not `updated_at` — an attention raised or
+    # cleared mid-run updates the row without moving when the run itself
+    # began, so basing "since" on `updated_at` would reset the counter.
+    since_at = assigns.ctx.run_started_ats[assigns.task.id] || assigns.task.updated_at
+    assigns = assign(assigns, :since_at, since_at)
+
     ~H"""
     <div class="flex flex-col gap-1">
       <div :if={@task.attention && @task.attention.detail} class="text-[11.5px] font-medium text-warn">
@@ -652,7 +682,8 @@ defmodule FrontSeatWeb.BoardLive do
       <span :if={!@task.attention} class="flex items-center gap-1.5 font-mono text-[10.5px] text-run">
         <span class="size-1.5 animate-pulse rounded-full bg-run" />
         {if @task.run_state == :executing, do: "running", else: @task.run_state} · since {Format.relative(
-          @task.updated_at
+          @since_at,
+          @ctx.now
         )}
       </span>
     </div>

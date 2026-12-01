@@ -884,6 +884,24 @@ defmodule FrontSeat.Tasks do
     |> Map.new()
   end
 
+  @doc """
+  The true run-start timestamp per task, from the latest `:run` audit
+  step — unlike `updated_at`, it survives attention cycles (a question
+  raised or cleared mid-run) so a "running since" display doesn't reset.
+  """
+  @spec run_started_ats([pos_integer()]) :: %{pos_integer() => DateTime.t()}
+  def run_started_ats([]), do: %{}
+
+  def run_started_ats(task_ids) do
+    Repo.all(
+      from s in TaskStep,
+        where: s.task_id in ^task_ids and s.kind == :run,
+        order_by: [asc: s.id],
+        select: {s.task_id, s.inserted_at}
+    )
+    |> Map.new()
+  end
+
   ## Queries
 
   @spec get_task!(pos_integer()) :: Task.t()

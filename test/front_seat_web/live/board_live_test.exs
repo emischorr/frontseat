@@ -419,6 +419,35 @@ defmodule FrontSeatWeb.BoardLiveTest do
     end
   end
 
+  describe "a running task's badge" do
+    test "counts from the run's true start, not the row's updated_at", %{conn: conn} do
+      %{task: task, project: project} = runnable_task_fixture()
+      task = executing_task(task)
+      put_run_started_at!(task, DateTime.add(DateTime.utc_now(), -300, :second))
+
+      {:ok, view, _html} = live(conn, ~p"/projects/#{project.id}/board")
+
+      assert render(element(view, "#task-card-#{task.id}")) =~ "running · since 5m ago"
+
+      # Raising and clearing attention touches `updated_at` on the row,
+      # but the counter must keep reading from when the run itself began.
+      {:ok, task} = Tasks.set_attention(task, :agent_question, "pick one", :executor)
+      {:ok, task} = Tasks.clear_attention(task)
+      send(view.pid, {:board_changed, project.id, task.id})
+
+      assert render(element(view, "#task-card-#{task.id}")) =~ "running · since 5m ago"
+    end
+
+    test "falls back to updated_at before the run has recorded its start step", %{conn: conn} do
+      %{task: task, project: project} = runnable_task_fixture()
+      task = executing_task(task)
+
+      {:ok, view, _html} = live(conn, ~p"/projects/#{project.id}/board")
+
+      assert render(element(view, "#task-card-#{task.id}")) =~ "running · since just now"
+    end
+  end
+
   describe "PubSub" do
     test "board refreshes when another session changes a task", %{conn: conn} do
       project = project_fixture()
