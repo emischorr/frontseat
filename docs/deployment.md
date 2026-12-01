@@ -534,61 +534,6 @@ adopting the new file without the one-time copy starts you on an empty
 directory. A stack from the `group_add`/`DOCKER_GID` era simply drops both —
 the entrypoint took that job over — and can delete `DOCKER_GID` from `.env`.
 
-### Upgrading from CodeLead
-
-The product was renamed from CodeLead to FrontSeat, including the database
-role and name (`codelead` → `frontseat`). The current compose file and
-`init-app-db.sh` expect the new names, so rename the database **before** the
-new stack starts — `init-app-db.sh` only runs on an empty volume and will not
-do it for you.
-
-- **Database:** with the stack's `app` stopped (`docker compose stop app`) and
-  a backup taken (`docker compose exec -T db pg_dump -U postgres codelead > pre-rename.sql`),
-  rename both as the superuser. A role rename keeps every ownership; it clears
-  the password only if it is MD5-hashed, so the last statement resets it from
-  `APP_DB_PW`:
-
-  ```bash
-  docker compose exec -T db sh -c 'psql -v ON_ERROR_STOP=1 -U postgres -v pw="$APP_DB_PW"' <<'SQL'
-  ALTER DATABASE codelead RENAME TO frontseat;
-  ALTER ROLE codelead RENAME TO frontseat;
-  ALTER ROLE frontseat PASSWORD :'pw';
-  SQL
-  ```
-
-- **Stack name:** the compose file now pins `name: frontseat`, so containers,
-  network and the `pg` volume no longer take the folder's name. A stack that
-  predates the pin keeps its database in `<old-folder>_pg` (e.g. `codelead_pg`),
-  and the new file starts on an empty `frontseat_pg`. Copy it once — first
-  `docker compose -p <old-folder> down` (the old project is found by name,
-  even after the folder is renamed), then:
-
-  ```bash
-  docker volume rm frontseat_pg 2>/dev/null   # only the empty one a failed start may have created
-  docker run --rm -v codelead_pg:/from -v frontseat_pg:/to alpine cp -a /from/. /to/
-  ```
-
-  If `DATA_ROOT` lived inside the renamed folder, update it in `.env`; the app
-  rewrites its stored workspace paths on the next start. `docker volume rm
-  codelead_pg` once everything checks out.
-- **Image:** `ghcr.io/emischorr/codelead` → `ghcr.io/emischorr/frontseat`.
-  Take the current compose file and `init-app-db.sh` over yours.
-- **Queued jobs:** Oban stores worker module names in `oban_jobs.worker`.
-  Rewrite them before the new app starts, or scheduled task runs are
-  dropped:
-  `docker compose exec db psql -U postgres -d frontseat -c "UPDATE oban_jobs SET worker = replace(worker, 'CodeLead.', 'FrontSeat.') WHERE worker LIKE 'CodeLead.%'"`
-- **Containers:** task and preview-relay containers are now found by
-  `frontseat.*` labels. Remove the old ones (this ends their sessions):
-  `docker rm -f $(docker ps -aq --filter label=codelead.managed=true)`
-- **Sessions:** the session and remember-me cookies were renamed, so every user
-  logs in once more. Preview cookies moved from `_clp*` to `_fsp*`.
-- **Mail:** the sender default is now `frontseat@$PHX_HOST`. If your relay only
-  accepts the old address, set `MAIL_FROM=codelead@…` in `.env`.
-- **Git:** new task branches use the `frontseat/` prefix and commits are
-  authored by `FrontSeat <frontseat@localhost>`. Existing tasks keep their
-  `codelead/…` branch; artifact branches pushed under `codelead/task-*-artifact`
-  are not reused.
-
 ## Backups
 
 Three things, and all three are needed to restore:
