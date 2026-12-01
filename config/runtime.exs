@@ -100,7 +100,7 @@ config :front_seat,
   image_max_dimension_px: String.to_integer(System.get_env("IMAGE_MAX_DIMENSION_PX", "4048")),
   image_max_bytes: String.to_integer(System.get_env("IMAGE_MAX_BYTES", "15728640")),
   image_thumbnail_max_height_px:
-    String.to_integer(System.get_env("IMAGE_THUMBNAIL_MAX_HEIGHT_PX", "200"))
+    String.to_integer(System.get_env("IMAGE_THUMBNAIL_MAX_HEIGHT_PX", "150"))
 
 # Container executor (ADR-0003/0004/0005). How sibling task containers see
 # the workspace: a named volume when WORKSPACE_VOLUME is set (the deployed

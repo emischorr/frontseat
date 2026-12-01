@@ -179,6 +179,13 @@ defmodule FrontSeatWeb.TaskLive do
         do: stream(socket, :feed, socket.assigns.feed_blocks, reset: true),
         else: socket
 
+    # Same pruning applies to the image gallery on the task tab. The
+    # first visit is already covered by `load_task/1` in mount.
+    socket =
+      if tab == :task and previous_tab not in [nil, :task],
+        do: stream_task_images(socket),
+        else: socket
+
     {:noreply, socket}
   end
 
@@ -409,23 +416,15 @@ defmodule FrontSeatWeb.TaskLive do
   # board broadcast, an agent event — would otherwise leave the form open
   # over stale values.
   def handle_event("toggle_edit", _params, socket) do
-    editing? = !socket.assigns.editing?
-    socket = socket |> assign(editing?: editing?) |> reset_edit_form()
-
-    # The image gallery lives inside this `:if`-gated form, so it was
-    # never actually on screen while editing was off — streams are
-    # pruned after every render regardless, so there is nothing left to
-    # insert once the container appears unless it's re-streamed here
-    # (same reason the `:feed` stream gets rebuilt on tab switch).
-    socket =
-      if editing?,
-        do:
-          stream(socket, :task_images, Images.list_task_images(socket.assigns.task.id),
-            reset: true
-          ),
-        else: socket
-
-    {:noreply, socket}
+    # The view and the edit form each render their own image gallery, and
+    # LiveView prunes stream items after every render — so whichever one
+    # this toggle brings on screen needs the stream sent again (same
+    # reason the `:feed` stream gets rebuilt on tab switch).
+    {:noreply,
+     socket
+     |> assign(editing?: !socket.assigns.editing?)
+     |> reset_edit_form()
+     |> stream_task_images()}
   end
 
   def handle_event("validate_edit", %{"task" => params}, socket) do
@@ -839,7 +838,7 @@ defmodule FrontSeatWeb.TaskLive do
         (planning? && Agents.eligible_reviewers(task.work_type, project.id)) || [],
       repositories: (planning? && Projects.list_repositories(project.id)) || []
     )
-    |> stream(:task_images, Images.list_task_images(task.id), reset: true)
+    |> stream_task_images()
     |> maybe_reset_edit_form()
     |> load_planners(task, project.id, planning?)
     |> NavContext.put_stats(Costs.project_spend_month(project.id))
@@ -981,6 +980,10 @@ defmodule FrontSeatWeb.TaskLive do
   end
 
   defp actionable_finding(_socket, _id), do: nil
+
+  defp stream_task_images(%{assigns: %{task: task}} = socket) do
+    stream(socket, :task_images, Images.list_task_images(task.id), reset: true)
+  end
 
   # A reload that lands mid-edit — a board broadcast, an agent event —
   # must not throw away what the user has typed.

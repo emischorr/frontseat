@@ -378,6 +378,57 @@ defmodule FrontSeatWeb.TaskLiveTest do
       refute has_element?(view, "#image-overlay")
     end
 
+    defp ready_image_fixture(task) do
+      image = image_fixture(task)
+      {:ok, image} = Images.mark_processed(image.id, 4, 4, 100, image.storage_key)
+      image
+    end
+
+    test "thumbnails show when viewing a task, without a delete button", %{conn: conn} do
+      project = project_fixture()
+      task = task_fixture(project.id)
+      image = ready_image_fixture(task)
+
+      {:ok, view, _html} = live(conn, task_path(project, task))
+
+      assert has_element?(view, "#task-images-view #task_images-#{image.id} img")
+      refute has_element?(view, "#delete-image-#{image.id}")
+
+      view |> element("#task-images-view button[phx-click='view_image']") |> render_click()
+      assert has_element?(view, "#image-overlay")
+    end
+
+    test "thumbnails stay visible once the task has left planning", %{conn: conn} do
+      project = project_fixture()
+      task = task_fixture(project.id)
+      image = ready_image_fixture(task)
+      task = put_context!(task, %{state: :review})
+
+      {:ok, view, _html} = live(conn, task_path(project, task, "task"))
+
+      assert has_element?(view, "#task-images-view #task_images-#{image.id}")
+    end
+
+    test "the gallery survives cancelling an edit and a tab round-trip", %{conn: conn} do
+      project = project_fixture()
+      task = task_fixture(project.id)
+      image = ready_image_fixture(task)
+
+      {:ok, view, _html} = live(conn, task_path(project, task))
+
+      view |> element("#toggle-edit") |> render_click()
+      assert has_element?(view, "#task-images #task_images-#{image.id}")
+
+      view |> element("#cancel-edit") |> render_click()
+      assert has_element?(view, "#task-images-view #task_images-#{image.id}")
+
+      render_patch(view, task_path(project, task, "agent"))
+      refute has_element?(view, "#task-images-view")
+
+      render_patch(view, task_path(project, task, "task"))
+      assert has_element?(view, "#task-images-view #task_images-#{image.id}")
+    end
+
     test "deleting an image removes it from the task and the filesystem", %{conn: conn} do
       project = project_fixture()
       task = task_fixture(project.id)
@@ -386,10 +437,11 @@ defmodule FrontSeatWeb.TaskLiveTest do
       {:ok, view, _html} = live(conn, task_path(project, task))
       view |> element("#toggle-edit") |> render_click()
 
-      view
-      |> element("button[phx-click='delete_image']")
-      |> render_click()
+      assert has_element?(view, "#task-images #task_images-#{image.id}")
 
+      view |> element("#delete-image-#{image.id}") |> render_click()
+
+      refute has_element?(view, "#task_images-#{image.id}")
       assert Images.list_task_images(task.id) == []
       assert {:error, _reason} = ImageStore.impl().get(image.storage_key)
     end

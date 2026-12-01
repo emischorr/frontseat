@@ -538,6 +538,15 @@ above the bar instead of underneath it.
   `toggle_edit`, not a `JS.toggle` — a save or a background re-render
   would otherwise leave the form open over stale values, and
   `load_task/1` conversely leaves an open form's contents alone).
+  Attached images render as thumbnails (at most 150px high) under the
+  work type/priority pills in every state (`#task-images-view`), and
+  again inside the edit form (`#task-images`) below the drop zone,
+  where each tile carries a `data-confirm`-guarded trash button
+  (`Images.remove_from_task/3` — row, original and thumbnail). A
+  thumbnail opens the full image in `#image-overlay`. Both galleries
+  consume the one `:task_images` stream, so `TaskLive` re-streams it
+  whenever either mounts: `load_task/1`, `toggle_edit`, and a return to
+  the tab.
   The same planning-only actions row carries `#delete-task`, a
   `data-confirm`-guarded hard delete (`Runtime.delete_task/2`, which
   refuses while a survey runs and delegates to `Tasks.delete_task/2`)
