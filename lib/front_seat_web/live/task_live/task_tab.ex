@@ -252,6 +252,7 @@ defmodule FrontSeatWeb.TaskLive.TaskTab do
             {priority_label(@task.priority)}
           </span>
         </div>
+        <.image_gallery id="task-images-view" task={@task} images={@task_images} />
       </div>
 
       <.form
@@ -300,47 +301,7 @@ defmodule FrontSeatWeb.TaskLive.TaskTab do
           </p>
         </div>
 
-        <div id="task-images" phx-update="stream" class="flex flex-wrap gap-2">
-          <div
-            :for={{id, image} <- @task_images}
-            id={id}
-            class="group relative size-20 shrink-0 overflow-hidden rounded-lg border border-border bg-surface2"
-          >
-            <button
-              :if={image.status == :ready}
-              type="button"
-              phx-click="view_image"
-              phx-value-id={image.id}
-              class="block size-full cursor-pointer"
-              title={image.filename}
-            >
-              <img
-                src={~p"/projects/#{@task.project_id}/tasks/#{@task.id}/images/#{image.id}/thumbnail"}
-                class="size-full object-cover"
-              />
-            </button>
-            <div
-              :if={image.status != :ready}
-              class="flex size-full flex-col items-center justify-center gap-1"
-              title={image.filename}
-            >
-              <span
-                :if={image.status == :pending}
-                class="size-2 animate-pulse rounded-full bg-text3"
-              />
-              <span :if={image.status == :failed} class="text-[10px] text-del-text">failed</span>
-            </div>
-            <button
-              type="button"
-              phx-click="delete_image"
-              phx-value-id={image.id}
-              data-confirm="Remove this image?"
-              class="absolute right-1 top-1 flex size-5 cursor-pointer items-center justify-center rounded-full bg-del-bg text-del-text opacity-0 transition-opacity group-hover:opacity-100"
-            >
-              <.icon name="hero-trash" class="size-3" />
-            </button>
-          </div>
-        </div>
+        <.image_gallery id="task-images" task={@task} images={@task_images} deletable?={true} />
 
         <div class="flex justify-end gap-2">
           <.button type="button" phx-click="toggle_edit" id="cancel-edit">Cancel</.button>
@@ -348,6 +309,63 @@ defmodule FrontSeatWeb.TaskLive.TaskTab do
         </div>
       </.form>
     </.section_card>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :task, :map, required: true
+  attr :images, :any, required: true
+  attr :deletable?, :boolean, default: false
+
+  # Rendered once per mode (view and edit) under different ids, never
+  # both at once — `TaskLive` re-streams whenever one of them mounts.
+  defp image_gallery(assigns) do
+    ~H"""
+    <div id={@id} phx-update="stream" class="flex flex-wrap items-end gap-2 [&:not(:has(*))]:hidden">
+      <div
+        :for={{id, image} <- @images}
+        id={id}
+        class="relative shrink-0 overflow-hidden rounded-lg border border-border bg-surface2"
+      >
+        <button
+          :if={image.status == :ready}
+          type="button"
+          phx-click="view_image"
+          phx-value-id={image.id}
+          class="block cursor-pointer transition-opacity hover:opacity-90"
+          title={image.filename}
+        >
+          <img
+            src={~p"/projects/#{@task.project_id}/tasks/#{@task.id}/images/#{image.id}/thumbnail"}
+            alt={image.filename}
+            class="block h-auto max-h-[150px] w-auto max-w-full"
+          />
+        </button>
+        <div
+          :if={image.status != :ready}
+          class="flex size-20 flex-col items-center justify-center gap-1"
+          title={image.filename}
+        >
+          <span
+            :if={image.status == :pending}
+            class="size-2 animate-pulse rounded-full bg-text3"
+          />
+          <span :if={image.status == :failed} class="text-[10px] text-del-text">failed</span>
+        </div>
+        <button
+          :if={@deletable?}
+          type="button"
+          id={"delete-image-#{image.id}"}
+          phx-click="delete_image"
+          phx-value-id={image.id}
+          data-confirm="Remove this image?"
+          title="Remove image"
+          class="absolute bottom-1 right-1 flex size-6 cursor-pointer items-center justify-center rounded-md bg-del-bg text-del-text shadow-sm transition-transform hover:scale-110"
+        >
+          <.icon name="hero-trash" class="size-3.5" />
+        </button>
+      </div>
+    </div>
     """
   end
 
