@@ -11,6 +11,7 @@ defmodule FrontSeatWeb.TaskLive do
   alias FrontSeat.Accounts.Policy
   alias FrontSeat.AgentFeed
   alias FrontSeat.Agents
+  alias FrontSeat.BranchSync
   alias FrontSeat.Costs
   alias FrontSeat.Finalizer
   alias FrontSeat.Findings
@@ -410,6 +411,22 @@ defmodule FrontSeatWeb.TaskLive do
     {:noreply, assign(socket, preview_run: :stopped)}
   end
 
+  ## Branch sync
+
+  # Both return once the worker holds the task's sync slot; the result
+  # arrives as a state-bearing `{:branch_sync, _}` event.
+  def handle_event("rebase_branch", _params, socket) do
+    socket.assigns.current_scope
+    |> BranchSync.rebase(socket.assigns.task)
+    |> after_branch_sync(socket)
+  end
+
+  def handle_event("recheck_branch", _params, socket) do
+    socket.assigns.current_scope
+    |> BranchSync.recheck(socket.assigns.task)
+    |> after_branch_sync(socket)
+  end
+
   ## Planning: edits, executor/reviewers, chat
 
   # Edit mode is server state, not a `JS.toggle`: a re-render — a save, a
@@ -807,6 +824,8 @@ defmodule FrontSeatWeb.TaskLive do
       preview_available?: preview_available?(task),
       preview_command?: preview_command?(repository),
       preview_run: preview_run(socket),
+      # The registry, not the row, is the truth about a running check.
+      branch_sync_run: BranchSync.running(task.id),
       finalize_mode: finalize.mode,
       project_finalize_mode: finalize.project_mode,
       forge_known?: finalize.forge_known?,
@@ -1456,6 +1475,7 @@ defmodule FrontSeatWeb.TaskLive do
   defp ingest_event(socket, _event), do: socket
 
   @state_bearing_events [
+    :branch_sync,
     :survey_started,
     :finalize_completed,
     :finalize_failed,
@@ -1470,6 +1490,11 @@ defmodule FrontSeatWeb.TaskLive do
     :survey_completed,
     :findings_changed
   ]
+
+  defp after_branch_sync(:ok, socket), do: {:noreply, load_task(socket)}
+
+  defp after_branch_sync({:error, reason}, socket),
+    do: {:noreply, put_flash(socket, :error, FlashMessages.branch_sync_error(reason))}
 
   defp state_bearing?(event) when is_tuple(event), do: elem(event, 0) in @state_bearing_events
   defp state_bearing?(_event), do: false
@@ -1652,6 +1677,8 @@ defmodule FrontSeatWeb.TaskLive do
           preview_available?={@preview_available?}
           preview_command?={@preview_command?}
           preview_run={@preview_run}
+          branch_sync_run={@branch_sync_run}
+          can_operate?={@can_operate?}
         />
         <TerminalTab.terminal_tab
           :if={@tab == :terminal}

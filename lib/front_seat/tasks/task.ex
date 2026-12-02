@@ -42,6 +42,7 @@ defmodule FrontSeat.Tasks.Task do
 
   alias FrontSeat.Agents.Agent
   alias FrontSeat.Tasks.Attention
+  alias FrontSeat.Tasks.BranchSync
   alias FrontSeat.Tasks.TaskReviewer
 
   @type t :: %__MODULE__{}
@@ -86,6 +87,7 @@ defmodule FrontSeat.Tasks.Task do
 
     belongs_to :agent, Agent
     embeds_one :attention, Attention, on_replace: :delete
+    embeds_one :branch_sync, BranchSync, on_replace: :delete
     has_many :task_reviewers, TaskReviewer
 
     timestamps(type: :utc_datetime)

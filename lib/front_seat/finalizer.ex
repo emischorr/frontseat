@@ -111,6 +111,12 @@ defmodule FrontSeat.Finalizer do
         _ = Git.delete_remote_branch(base_path, task.branch_name, token: token)
         {:ok, merge_outcome(task, repository, forge, mode, sha)}
 
+      # The feature branch never reached the remote, so nothing about
+      # the default branch explains it — same reason, same remedy as in
+      # Pull request mode.
+      {:error, {:feature_push, reason}} ->
+        {:error, push_failure(reason, forge, token)}
+
       {:error, reason} ->
         {:error, merge_failure(reason, repository.default_branch, forge, token)}
     end
@@ -239,10 +245,6 @@ defmodule FrontSeat.Finalizer do
     "Could not finalize — " <> Git.merge_failure(base, output, forge, present?)
   end
 
-  # A merge pushes the feature branch before it merges, so every way the
-  # push itself can fail reaches here too — with the same remedies.
-  def error_message({:merge_failed, reason}), do: error_message({:push_failed, reason})
-
   def error_message(:no_artifact),
     do: "The task folder is empty — there is no artifact to hand over."
 
@@ -345,7 +347,7 @@ defmodule FrontSeat.Finalizer do
   # linked worktree of this very clone, so its commits are visible as
   # `refs/heads/<branch>` here regardless of what the remote accepted.
   defp merge_and_push(task, repository, mode, base_path, staging, token) do
-    with {:ok, _pushed} <- commit_and_push(task, token),
+    with {:ok, _pushed} <- push_feature_branch(task, token),
          {:ok, _fetched} <- Git.fetch(base_path, token: token),
          {:ok, _staging} <-
            Git.create_detached_worktree(base_path, staging, repository.default_branch),
@@ -363,6 +365,15 @@ defmodule FrontSeat.Finalizer do
       # landed on the default branch, so Done is simply true.
       :noop -> Git.head_sha(staging)
       {:error, reason} -> {:error, reason}
+    end
+  end
+
+  # Tagged so the caller can tell a rejected *feature* push from a
+  # rejected push of the default branch: git words both alike
+  # (`non-fast-forward`), and only the second one means "main moved".
+  defp push_feature_branch(task, token) do
+    with {:error, reason} <- commit_and_push(task, token) do
+      {:error, {:feature_push, reason}}
     end
   end
 

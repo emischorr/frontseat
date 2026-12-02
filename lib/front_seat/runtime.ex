@@ -12,10 +12,14 @@ defmodule FrontSeat.Runtime do
   column by name. The functions below name edges and supply summaries.
   """
 
+  require Logger
+
   alias FrontSeat.AgentDriver
   alias FrontSeat.Accounts.Policy
   alias FrontSeat.Accounts.Scope
   alias FrontSeat.Agents.Agent
+  alias FrontSeat.BranchSync
+  alias FrontSeat.Git
   alias FrontSeat.Runtime.LiveRuns
   alias FrontSeat.Runtime.StageEffects
   alias FrontSeat.Runtime.TaskRunner
@@ -192,16 +196,18 @@ defmodule FrontSeat.Runtime do
   @spec request_changes(Scope.t() | nil, Task.t(), String.t()) ::
           {:ok, Task.t()} | Tasks.transition_error()
   def request_changes(scope, %Task{} = task, feedback) do
-    :ok = cancel_advisory_first(scope, task)
+    with :ok <- check_no_rebase(task) do
+      :ok = cancel_advisory_first(scope, task)
 
-    task
-    |> advance({:review, :running},
-      actor: :human,
-      scope: scope,
-      prompt: feedback,
-      summary: "changes requested: #{feedback}"
-    )
-    |> to_result()
+      task
+      |> advance({:review, :running},
+        actor: :human,
+        scope: scope,
+        prompt: feedback,
+        summary: "changes requested: #{feedback}"
+      )
+      |> to_result()
+    end
   end
 
   @doc """
@@ -222,15 +228,17 @@ defmodule FrontSeat.Runtime do
           | {:ok, Task.t(), {:cleanup_failed, term()}}
           | Tasks.transition_error()
   def send_back_to_planning(scope, %Task{} = task) do
-    :ok = cancel_advisory_first(scope, task)
+    with :ok <- check_no_rebase(task) do
+      :ok = cancel_advisory_first(scope, task)
 
-    task
-    |> advance({:review, :planning},
-      actor: :human,
-      scope: scope,
-      summary: "sent back to Planning — worktree, branch, and session discarded"
-    )
-    |> to_result()
+      task
+      |> advance({:review, :planning},
+        actor: :human,
+        scope: scope,
+        summary: "sent back to Planning — worktree, branch, and session discarded"
+      )
+      |> to_result()
+    end
   end
 
   @doc """
@@ -259,9 +267,11 @@ defmodule FrontSeat.Runtime do
   reason}`.
   """
   @spec approve(Scope.t() | nil, Task.t()) ::
-          {:ok, Task.t()} | {:error, :unauthorized | :finalizing | :invalid_state}
+          {:ok, Task.t()}
+          | {:error, :unauthorized | :finalizing | :invalid_state | :branch_sync_running}
   def approve(scope, %Task{} = task) do
-    with {:ok, task} <- Tasks.begin_finalize(scope, task) do
+    with :ok <- check_no_rebase(task),
+         {:ok, task} <- Tasks.begin_finalize(scope, task) do
       {:ok, _pid} =
         Elixir.Task.Supervisor.start_child(FrontSeat.TaskSupervisor, fn -> finalize(task) end)
 
@@ -307,14 +317,14 @@ defmodule FrontSeat.Runtime do
       finalize_failed(
         task,
         {:crashed, exception},
-        FrontSeat.Git.redact(Exception.format_banner(:error, exception))
+        Git.redact(Exception.format_banner(:error, exception))
       )
   catch
     :exit, reason ->
       finalize_failed(
         task,
         {:exited, reason},
-        FrontSeat.Git.redact("finalization exited: " <> inspect(reason))
+        Git.redact("finalization exited: " <> inspect(reason))
       )
   end
 
@@ -368,9 +378,33 @@ defmodule FrontSeat.Runtime do
   # and the failure announced on the task topic. Returns the error so
   # synchronous callers of `finalize/1` still see it.
   defp finalize_failed(%Task{} = task, reason, detail) do
+    output = git_output(reason)
+    Logger.warning("task #{task.id}: finalization failed — #{detail}#{git_log(output)}")
+
     _ = Tasks.fail_finalize(task, detail)
     broadcast_task_event(task.id, {:finalize_failed, reason})
+
+    # The remote moved under the task: find out by how much, so the
+    # Review tab can offer the rebase instead of a second doomed approve.
+    if output && Git.push_refusal(output) == :stale, do: BranchSync.check_async(task)
+
     {:error, reason}
+  end
+
+  defp git_output({kind, {:remote, %{output: output}}})
+       when kind in [:push_failed, :merge_failed],
+       do: output
+
+  defp git_output(_reason), do: nil
+
+  # The flash carries one line of git's output; the log carries all of it.
+  defp git_log(nil), do: ""
+  defp git_log(output), do: "\n" <> Git.redact(String.trim(output))
+
+  # A rebase rewrites the very branch these edges push, hand to an agent,
+  # or delete. A check only reads and blocks nothing.
+  defp check_no_rebase(%Task{id: task_id}) do
+    if BranchSync.running(task_id) == :rebase, do: {:error, :branch_sync_running}, else: :ok
   end
 
   defp broadcast_task_event(task_id, event) do

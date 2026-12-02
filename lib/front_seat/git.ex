@@ -83,6 +83,15 @@ defmodule FrontSeat.Git do
     "You are not allowed to push code to protected branches"
   ]
 
+  # GitHub refuses a push that touches `.github/workflows/` from a token
+  # without the workflow permission — and says so only in the ref-status
+  # line, never in a `remote:` one.
+  @workflow_markers ["without `workflow` scope"]
+
+  # Git's closing line for any per-ref rejection. It names the remote and
+  # nothing else; the reason is in the `! [rejected]` line above it.
+  @push_trailer "error: failed to push some refs"
+
   # Every commit FrontSeat makes is attributed to FrontSeat rather than to
   # the operator's git identity, which the server may not even have.
   @identity_args ["-c", "user.name=FrontSeat", "-c", "user.email=frontseat@localhost"]
@@ -381,6 +390,65 @@ defmodule FrontSeat.Git do
   end
 
   @doc """
+  How many commits `ref` has that `HEAD` does not — what a rebase onto
+  `ref` would bring in. `:missing` when `ref` does not exist, which for
+  a remote-tracking ref means the branch was never pushed.
+  """
+  @spec behind_count(String.t(), String.t()) ::
+          {:ok, non_neg_integer()} | :missing | {:error, String.t()}
+  def behind_count(worktree_path, ref) do
+    case git(worktree_path, ["rev-parse", "--verify", "--quiet", "#{ref}^{commit}"]) do
+      {:ok, _sha} ->
+        with {:ok, count} <- git(worktree_path, ["rev-list", "--count", "HEAD..#{ref}"]) do
+          {:ok, count |> String.trim() |> String.to_integer()}
+        end
+
+      {:error, _output} ->
+        :missing
+    end
+  end
+
+  @doc """
+  Predicts whether `ref` combines with `HEAD` without conflicts, merging
+  in memory — neither the worktree nor the index is touched.
+  """
+  @spec mergeable?(String.t(), String.t()) :: boolean()
+  def mergeable?(worktree_path, ref) do
+    match?({:ok, _tree}, git(worktree_path, ["merge-tree", "--write-tree", "HEAD", ref]))
+  end
+
+  @doc """
+  Replays the checked-out branch onto `ref`. A failure leaves the
+  rebase stopped mid-way; the caller decides with `abort_rebase/1`.
+  """
+  @spec rebase(String.t(), String.t()) :: {:ok, String.t()} | {:error, String.t()}
+  def rebase(worktree_path, ref) do
+    git(worktree_path, @identity_args ++ ["rebase", ref])
+  end
+
+  @doc """
+  Abandons a stopped rebase, restoring the branch as it was before.
+  """
+  @spec abort_rebase(String.t()) :: {:ok, String.t()} | {:error, String.t()}
+  def abort_rebase(worktree_path) do
+    git(worktree_path, ["rebase", "--abort"])
+  end
+
+  @doc """
+  Whether a rebase was started in the worktree and never finished —
+  the state an interrupted server leaves behind.
+  """
+  @spec rebase_in_progress?(String.t()) :: boolean()
+  def rebase_in_progress?(worktree_path) do
+    Enum.any?(["rebase-merge", "rebase-apply"], fn name ->
+      case git(worktree_path, ["rev-parse", "--git-path", name]) do
+        {:ok, path} -> path |> String.trim() |> Path.expand(worktree_path) |> File.dir?()
+        {:error, _output} -> false
+      end
+    end)
+  end
+
+  @doc """
   Lists branch names on the remote — used to verify pushes and build
   compare links.
   """
@@ -411,6 +479,10 @@ defmodule FrontSeat.Git do
   @doc """
   The line of a git failure that carries the reason — a remote's refusal
   or a fatal — falling back to the last line of output.
+
+  A rejected push closes with a generic `error: failed to push some
+  refs` line; the ref-status line above it (`! [rejected] … (reason)`)
+  is preferred over that one.
   """
   @spec failure_reason(String.t()) :: String.t()
   def failure_reason(output) do
@@ -420,11 +492,11 @@ defmodule FrontSeat.Git do
       |> Enum.map(&String.trim/1)
       |> Enum.reject(&(&1 == ""))
 
-    Enum.find(
-      lines,
-      List.last(lines) || "",
-      &String.starts_with?(&1, ["fatal:", "error:", "remote:"])
-    )
+    tagged = Enum.filter(lines, &String.starts_with?(&1, ["fatal:", "error:", "remote:"]))
+    {trailers, specific} = Enum.split_with(tagged, &String.starts_with?(&1, @push_trailer))
+    ref_status = Enum.filter(lines, &String.starts_with?(&1, "! ["))
+
+    List.first(specific ++ ref_status ++ trailers) || List.last(lines) || ""
   end
 
   @doc """
@@ -442,6 +514,20 @@ defmodule FrontSeat.Git do
   end
 
   @doc """
+  Classifies a rejected push by what the operator has to do about it:
+  bring the remote's commits in, widen the token, or something a push
+  rejection does not explain.
+  """
+  @spec push_refusal(String.t()) :: :stale | :workflow_scope | :other
+  def push_refusal(output) do
+    cond do
+      String.contains?(output, @workflow_markers) -> :workflow_scope
+      String.contains?(output, @stale_markers) -> :stale
+      true -> :other
+    end
+  end
+
+  @doc """
   Explains a failure against a remote in operator terms — what to change
   and where — followed by the line git printed. `action` names what was
   attempted ("prepare the workspace", "push the branch"); the caller
@@ -453,31 +539,20 @@ defmodule FrontSeat.Git do
   def remote_failure(action, output, forge, token_present?) do
     detail = output |> failure_reason() |> redact()
 
-    case {refusal(output), forge, token_present?} do
-      {:other, _forge, _present?} ->
-        "could not #{action}: #{detail}"
+    case push_refusal(output) do
+      :stale ->
+        "could not #{action}: the remote already has this branch with commits the " <>
+          "task's worktree does not have, so nothing was pushed — use Rebase in the " <>
+          "Review tab, then approve again: #{detail}"
 
-      {_refusal, :other, _present?} ->
-        "could not #{action}; this remote has no token convention, so the " <>
-          "server's own git credentials were used: #{detail}"
+      :workflow_scope ->
+        "could not #{action}: the branch changes a workflow file and " <>
+          "#{workflow_credential(forge, token_present?)} may not write those — " <>
+          "grant it the workflow permission (Workflows: Read and write, or the " <>
+          "classic `workflow` scope): #{detail}"
 
-      {:write_denied, {kind, owner, repo}, true} ->
-        "the #{token_var(kind)} in the project env store can read #{owner}/#{repo} " <>
-          "but not write to it — grant it #{write_scope(kind)} on #{host(kind)}: #{detail}"
-
-      {:write_denied, {kind, _owner, _repo}, false} ->
-        "the git credentials the server fell back on cannot write to this " <>
-          "repository — add a #{token_var(kind)} with write access to the " <>
-          "project env store: #{detail}"
-
-      {:auth, {kind, owner, repo}, true} ->
-        "the #{token_var(kind)} in the project env store was rejected by " <>
-          "#{host(kind)} — check that it has not expired and grants access to " <>
-          "#{owner}/#{repo}: #{detail}"
-
-      {:auth, {kind, _owner, _repo}, false} ->
-        "could not #{action} — add a #{token_var(kind)} to the " <>
-          "project env store: #{detail}"
+      :other ->
+        credential_failure(action, output, detail, forge, token_present?)
     end
   end
 
@@ -599,6 +674,40 @@ defmodule FrontSeat.Git do
   end
 
   defp merge_result(error), do: error
+
+  defp credential_failure(action, output, detail, forge, token_present?) do
+    case {refusal(output), forge, token_present?} do
+      {:other, _forge, _present?} ->
+        "could not #{action}: #{detail}"
+
+      {_refusal, :other, _present?} ->
+        "could not #{action}; this remote has no token convention, so the " <>
+          "server's own git credentials were used: #{detail}"
+
+      {:write_denied, {kind, owner, repo}, true} ->
+        "the #{token_var(kind)} in the project env store can read #{owner}/#{repo} " <>
+          "but not write to it — grant it #{write_scope(kind)} on #{host(kind)}: #{detail}"
+
+      {:write_denied, {kind, _owner, _repo}, false} ->
+        "the git credentials the server fell back on cannot write to this " <>
+          "repository — add a #{token_var(kind)} with write access to the " <>
+          "project env store: #{detail}"
+
+      {:auth, {kind, owner, repo}, true} ->
+        "the #{token_var(kind)} in the project env store was rejected by " <>
+          "#{host(kind)} — check that it has not expired and grants access to " <>
+          "#{owner}/#{repo}: #{detail}"
+
+      {:auth, {kind, _owner, _repo}, false} ->
+        "could not #{action} — add a #{token_var(kind)} to the " <>
+          "project env store: #{detail}"
+    end
+  end
+
+  defp workflow_credential({kind, _owner, _repo}, true),
+    do: "the #{token_var(kind)} in the project env store"
+
+  defp workflow_credential(_forge, _token_present?), do: "the server's git credentials"
 
   defp write_scope(:github), do: "Contents: Read and write"
   defp write_scope(:gitlab), do: "the write_repository scope"

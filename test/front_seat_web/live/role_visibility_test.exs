@@ -74,6 +74,25 @@ defmodule FrontSeatWeb.RoleVisibilityTest do
       refute has_element?(view, "#reviewers-form")
     end
 
+    test "sees a stale branch but cannot rebase it", %{conn: conn, project: project} do
+      task =
+        FrontSeat.TasksFixtures.task_fixture(project.id, %{work_type: :code, target: :repo})
+        |> FrontSeat.TasksFixtures.put_context!(%{state: :review})
+
+      {:ok, _task} =
+        Tasks.put_branch_sync(task.id, %{
+          status: :behind,
+          against: :base_branch,
+          ref: "origin/main",
+          behind: 1
+        })
+
+      {:ok, view, _html} = live(conn, ~p"/projects/#{project.id}/tasks/#{task.id}?tab=review")
+
+      assert has_element?(view, "#branch-sync")
+      refute has_element?(view, "#branch-sync-rebase")
+    end
+
     test "someone else's task is fully read-only", %{conn: conn, project: project} do
       other = user_fixture()
       other_scope = join(project, other, :member)

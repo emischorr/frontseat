@@ -21,6 +21,7 @@ defmodule FrontSeatWeb.TaskLiveTest do
   alias FrontSeat.Images.ThumbnailWorker
   alias FrontSeat.Repo
   alias FrontSeat.Reviews.Review
+  alias FrontSeat.Runtime.LiveRuns
   alias FrontSeat.Tasks
   alias FrontSeatWeb.DiffComponents
 
@@ -961,6 +962,121 @@ defmodule FrontSeatWeb.TaskLiveTest do
       assert task.state == :planning
       assert task.branch_name == nil
       assert task.acp_session_id == nil
+    end
+  end
+
+  describe "branch sync row" do
+    defp review_view(conn, sync \\ nil) do
+      %{task: task, project: project} = runnable_task_fixture()
+      task = task |> executing_task() |> put_context!(%{state: :review, run_state: :idle})
+      if sync, do: {:ok, _task} = Tasks.put_branch_sync(task.id, sync)
+
+      {:ok, view, _html} = live(conn, task_path(project, task, "review"))
+      %{view: view, task: task}
+    end
+
+    test "stays hidden while the branch is up to date or unchecked", %{conn: conn} do
+      %{view: view} = review_view(conn)
+      refute has_element?(view, "#branch-sync")
+
+      %{view: view} = review_view(conn, %{status: :up_to_date})
+      refute has_element?(view, "#branch-sync")
+    end
+
+    test "offers the rebase when the remote copy of the branch moved", %{conn: conn} do
+      %{view: view} =
+        review_view(conn, %{
+          status: :behind,
+          against: :task_branch,
+          ref: "origin/frontseat/task-1-x",
+          behind: 2
+        })
+
+      assert has_element?(view, "#branch-sync[data-status=behind]")
+      assert render(element(view, "#branch-sync-message")) =~ "2 commits"
+      assert has_element?(view, "#branch-sync-rebase")
+      refute has_element?(view, "#branch-sync-recheck")
+    end
+
+    test "sends a conflict to Request changes instead of offering the rebase", %{conn: conn} do
+      %{view: view} =
+        review_view(conn, %{
+          status: :conflicts,
+          against: :base_branch,
+          ref: "origin/main",
+          behind: 1,
+          detail: "CONFLICT (content): Merge conflict in README.md"
+        })
+
+      assert has_element?(view, "#branch-sync[data-status=conflicts]")
+      assert render(element(view, "#branch-sync-message")) =~ "request changes"
+      assert render(element(view, "#branch-sync-detail")) =~ "README.md"
+      refute has_element?(view, "#branch-sync-rebase")
+      assert has_element?(view, "#branch-sync-recheck")
+    end
+
+    test "shows the running check from the registry, then its result", %{conn: conn} do
+      %{view: view, task: task} = review_view(conn)
+
+      # Standing in for the worker: the slot is the truth about a running
+      # check, the event only the hint to look.
+      :ok = LiveRuns.register(task.id, :sync, %{op: :check})
+      send(view.pid, {:task_event, task.id, {:branch_sync, :checking}})
+
+      assert has_element?(view, "#branch-sync[data-status=checking]")
+      refute has_element?(view, "#branch-sync-rebase")
+
+      :ok = LiveRuns.unregister(task.id, :sync)
+
+      {:ok, _task} =
+        Tasks.put_branch_sync(task.id, %{
+          status: :behind,
+          against: :base_branch,
+          ref: "origin/main",
+          behind: 1
+        })
+
+      send(view.pid, {:task_event, task.id, {:branch_sync, :behind}})
+
+      assert has_element?(view, "#branch-sync[data-status=behind]")
+      assert render(element(view, "#branch-sync-message")) =~ "origin/main has 1 commit"
+    end
+
+    @tag :tmp_dir
+    test "a rebase that cannot start says why", %{conn: conn, tmp_dir: tmp_dir} do
+      %{task: task, project: project} = runnable_task_fixture()
+
+      task =
+        task
+        |> executing_task()
+        |> put_context!(%{
+          state: :review,
+          run_state: :idle,
+          worktree_path: tmp_dir,
+          branch_name: "frontseat/task-x"
+        })
+
+      {:ok, _task} =
+        Tasks.put_branch_sync(task.id, %{
+          status: :behind,
+          against: :base_branch,
+          ref: "origin/main",
+          behind: 1
+        })
+
+      {:ok, view, _html} = live(conn, task_path(project, task, "review"))
+      :ok = LiveRuns.register(task.id, {:review, 1})
+
+      html = view |> element("#branch-sync-rebase") |> render_click()
+      assert html =~ "Reviewers are still reading this worktree"
+    end
+
+    test "is not shown outside Review", %{conn: conn} do
+      %{task: task, project: project} = runnable_task_fixture()
+      {:ok, _task} = Tasks.put_branch_sync(task.id, %{status: :behind, ref: "origin/main"})
+
+      {:ok, view, _html} = live(conn, task_path(project, task, "review"))
+      refute has_element?(view, "#branch-sync")
     end
   end
 

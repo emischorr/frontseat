@@ -511,6 +511,8 @@ these messages, so they are safe to match on:
 | `Permission denied (publickey)` | An SSH remote whose key the server cannot use. |
 | `CONFLICT (content)` / `Automatic merge failed` | Merge or squash mode only: the branch conflicts with the default branch. Nothing was merged and nothing pushed. Request changes so the agent rebases, or switch the task to Pull request mode and resolve it on the forge. |
 | `non-fast-forward` / `Updates were rejected` | Merge or squash mode only: the default branch moved on the remote between the fetch and the push. Nothing landed — approve again to retry against its new tip. Never force-pushed. |
+| `! [rejected] … (non-fast-forward)` / `(fetch first)` on the **task branch** | The remote copy of the task's branch has commits the worktree lacks — someone pushed to it. The Review tab's branch row offers **Rebase**; approve again afterwards. |
+| `refusing to allow a Personal Access Token to create or update workflow … without workflow scope` | The branch changes a file under `.github/workflows/` and the token may not write those. Fine-grained PAT: **Workflows: Read and write**. Classic PAT: the `workflow` scope. |
 | `protected branch` / `GH006` / `pre-receive hook declined` | The remote refuses direct pushes to the default branch. This is exactly what Pull request mode is for; switch the task or the project default. |
 
 `FrontSeat.Git.refusal/1` sorts output into these three classes
@@ -518,7 +520,12 @@ these messages, so they are safe to match on:
 into the sentence the operator reads. The last three rows are not about
 credentials, so they get their own pair — `merge_refusal/1` and
 `merge_failure/4`, which falls through to `remote_failure/4` for
-anything that *is*.
+anything that *is*. A rejected push has a third pair of classes,
+`push_refusal/1` (`:stale` / `:workflow_scope`), which `remote_failure/4`
+consults first — git reports both only in the `! [rejected]` ref-status
+line, which `failure_reason/1` prefers over the generic
+`error: failed to push some refs` trailer. Every failed finalization is
+also logged as a warning with git's full (redacted) output.
 
 ### Approve defaults (per project)
 

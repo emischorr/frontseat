@@ -21,6 +21,7 @@ defmodule FrontSeat.Runtime.StageEffects do
 
   require Logger
 
+  alias FrontSeat.BranchSync
   alias FrontSeat.Executor
   alias FrontSeat.Executor.Context
   alias FrontSeat.Preview
@@ -64,6 +65,12 @@ defmodule FrontSeat.Runtime.StageEffects do
 
   def on_enter(:review, %Task{} = task, _prepared) do
     {:ok, _cycle} = Reviews.start_cycle(task)
+
+    # Read-only apart from a fetch, so it can run beside the reviewers.
+    if Application.get_env(:front_seat, :branch_sync_on_review, true) do
+      BranchSync.check_async(task)
+    end
+
     :ok
   end
 
