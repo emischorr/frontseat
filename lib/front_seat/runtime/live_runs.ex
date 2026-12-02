@@ -6,9 +6,10 @@ defmodule FrontSeat.Runtime.LiveRuns do
   Keys encode the run *kind* — `{task_id, :execute}` for the task
   runner, `{task_id, :plan}` for the planning survey,
   `{task_id, :review, agent_id}` per reviewer, `{task_id, :finalize}`
-  for the background finalizer — so uniqueness of the key is the
-  concurrency rule: one executor, one planner, one finalizer, and one
-  run per reviewer agent per task. No counters, no policy code. The
+  for the background finalizer, `{task_id, :sync}` for a branch-sync
+  check or rebase (`FrontSeat.BranchSync`) — so uniqueness of the key is
+  the concurrency rule: one executor, one planner, one finalizer, one
+  branch-sync job, and one run per reviewer agent per task. No counters, no policy code. The
   registry monitors registered pids, so a crashed run unregisters
   itself.
 
@@ -23,11 +24,12 @@ defmodule FrontSeat.Runtime.LiveRuns do
 
   @cancel_timeout :timer.seconds(15)
 
-  @type registerable_kind :: :plan | :finalize | {:review, pos_integer()}
+  @type registerable_kind :: :plan | :finalize | :sync | {:review, pos_integer()}
   @type meta :: %{
-          kind: :execute | :plan | :review | :finalize,
+          kind: :execute | :plan | :review | :finalize | :sync,
           agent_id: pos_integer() | nil,
           agent_name: String.t() | nil,
+          op: atom() | nil,
           started_at: DateTime.t()
         }
 
@@ -45,6 +47,14 @@ defmodule FrontSeat.Runtime.LiveRuns do
   end
 
   @doc """
+  Gives the calling process's `kind` slot back before it exits — for a
+  worker that announces its result and must not still look live to
+  whoever reacts to the announcement.
+  """
+  @spec unregister(pos_integer(), registerable_kind()) :: :ok
+  def unregister(task_id, kind), do: Registry.unregister(@registry, key(task_id, kind))
+
+  @doc """
   Name for the executor runner; starting a GenServer under it claims
   the `{task_id, :execute}` slot.
   """
@@ -53,8 +63,8 @@ defmodule FrontSeat.Runtime.LiveRuns do
     {:via, Registry, {@registry, key(task_id, :execute), build_meta(:execute, %{})}}
   end
 
-  @spec lookup(pos_integer(), :execute | :plan) :: {pid(), meta()} | nil
-  def lookup(task_id, kind) when kind in [:execute, :plan] do
+  @spec lookup(pos_integer(), :execute | :plan | :sync) :: {pid(), meta()} | nil
+  def lookup(task_id, kind) when kind in [:execute, :plan, :sync] do
     case Registry.lookup(@registry, key(task_id, kind)) do
       [{pid, meta}] -> {pid, meta}
       [] -> nil
@@ -141,6 +151,7 @@ defmodule FrontSeat.Runtime.LiveRuns do
   defp key(task_id, :execute), do: {task_id, :execute}
   defp key(task_id, :plan), do: {task_id, :plan}
   defp key(task_id, :finalize), do: {task_id, :finalize}
+  defp key(task_id, :sync), do: {task_id, :sync}
   defp key(task_id, {:review, agent_id}), do: {task_id, :review, agent_id}
 
   defp build_meta(kind, extra) do
@@ -148,10 +159,11 @@ defmodule FrontSeat.Runtime.LiveRuns do
       kind: kind_atom(kind),
       agent_id: Map.get(extra, :agent_id),
       agent_name: Map.get(extra, :agent_name),
+      op: Map.get(extra, :op),
       started_at: DateTime.utc_now()
     }
   end
 
   defp kind_atom({:review, _agent_id}), do: :review
-  defp kind_atom(kind) when kind in [:execute, :plan, :finalize], do: kind
+  defp kind_atom(kind) when kind in [:execute, :plan, :finalize, :sync], do: kind
 end

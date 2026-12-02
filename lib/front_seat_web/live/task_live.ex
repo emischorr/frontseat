@@ -11,12 +11,14 @@ defmodule FrontSeatWeb.TaskLive do
   alias FrontSeat.Accounts.Policy
   alias FrontSeat.AgentFeed
   alias FrontSeat.Agents
+  alias FrontSeat.BranchSync
   alias FrontSeat.Costs
   alias FrontSeat.Finalizer
   alias FrontSeat.Findings
   alias FrontSeat.Findings.Report
   alias FrontSeat.Git
   alias FrontSeat.Git.DiffFile
+  alias FrontSeat.Images
   alias FrontSeat.License
   alias FrontSeat.Planning
   alias FrontSeat.Preview
@@ -100,13 +102,52 @@ defmodule FrontSeatWeb.TaskLive do
             tick_timer: nil,
             now: DateTime.utc_now(),
             container_licensed?: License.feature_enabled?(:container_execution_env),
-            board_column: nil
+            board_column: nil,
+            viewing_image_id: nil
+          )
+          |> allow_upload(:images,
+            accept: ~w(.jpg .jpeg .png .gif),
+            max_entries: 10,
+            max_file_size: Application.fetch_env!(:front_seat, :image_max_bytes),
+            auto_upload: true,
+            progress: &handle_progress/3
           )
           |> load_task()
           |> stream_configure(:feed, dom_id: &"agent-block-#{&1.id}")
           |> load_feed()
 
         {:ok, socket}
+    end
+  end
+
+  # Consumes each upload entry as soon as it finishes — `auto_upload`
+  # means there is no submit button to wait for, and a dropped file
+  # should attach (and start thumbnailing) the moment the browser is
+  # done sending it.
+  def handle_progress(:images, entry, socket) do
+    if entry.done? do
+      {data, filename} =
+        consume_uploaded_entry(socket, entry, fn %{path: path} ->
+          {:ok, {File.read!(path), entry.client_name}}
+        end)
+
+      socket =
+        case Images.attach_upload(
+               socket.assigns.current_scope,
+               socket.assigns.task,
+               data,
+               filename
+             ) do
+          {:ok, image} ->
+            stream_insert(socket, :task_images, image, at: 0)
+
+          {:error, reason} ->
+            put_flash(socket, :error, FlashMessages.image_error(reason))
+        end
+
+      {:noreply, socket}
+    else
+      {:noreply, socket}
     end
   end
 
@@ -137,6 +178,13 @@ defmodule FrontSeatWeb.TaskLive do
     socket =
       if tab == :agent,
         do: stream(socket, :feed, socket.assigns.feed_blocks, reset: true),
+        else: socket
+
+    # Same pruning applies to the image gallery on the task tab. The
+    # first visit is already covered by `load_task/1` in mount.
+    socket =
+      if tab == :task and previous_tab not in [nil, :task],
+        do: stream_task_images(socket),
         else: socket
 
     {:noreply, socket}
@@ -363,13 +411,37 @@ defmodule FrontSeatWeb.TaskLive do
     {:noreply, assign(socket, preview_run: :stopped)}
   end
 
+  ## Branch sync
+
+  # Both return once the worker holds the task's sync slot; the result
+  # arrives as a state-bearing `{:branch_sync, _}` event.
+  def handle_event("rebase_branch", _params, socket) do
+    socket.assigns.current_scope
+    |> BranchSync.rebase(socket.assigns.task)
+    |> after_branch_sync(socket)
+  end
+
+  def handle_event("recheck_branch", _params, socket) do
+    socket.assigns.current_scope
+    |> BranchSync.recheck(socket.assigns.task)
+    |> after_branch_sync(socket)
+  end
+
   ## Planning: edits, executor/reviewers, chat
 
   # Edit mode is server state, not a `JS.toggle`: a re-render — a save, a
   # board broadcast, an agent event — would otherwise leave the form open
   # over stale values.
   def handle_event("toggle_edit", _params, socket) do
-    {:noreply, assign(socket, editing?: !socket.assigns.editing?) |> reset_edit_form()}
+    # The view and the edit form each render their own image gallery, and
+    # LiveView prunes stream items after every render — so whichever one
+    # this toggle brings on screen needs the stream sent again (same
+    # reason the `:feed` stream gets rebuilt on tab switch).
+    {:noreply,
+     socket
+     |> assign(editing?: !socket.assigns.editing?)
+     |> reset_edit_form()
+     |> stream_task_images()}
   end
 
   def handle_event("validate_edit", %{"task" => params}, socket) do
@@ -389,6 +461,27 @@ defmodule FrontSeatWeb.TaskLive do
       {:error, changeset} ->
         {:noreply, assign(socket, edit_form: to_form(changeset))}
     end
+  end
+
+  def handle_event("delete_image", %{"id" => image_id}, socket) do
+    case Images.remove_from_task(socket.assigns.current_scope, socket.assigns.task, image_id) do
+      {:ok, image} ->
+        {:noreply, stream_delete(socket, :task_images, image)}
+
+      {:error, :not_found} ->
+        {:noreply, socket}
+
+      {:error, reason} ->
+        {:noreply, put_flash(socket, :error, FlashMessages.image_error(reason))}
+    end
+  end
+
+  def handle_event("view_image", %{"id" => image_id}, socket) do
+    {:noreply, assign(socket, viewing_image_id: image_id)}
+  end
+
+  def handle_event("close_image_overlay", _params, socket) do
+    {:noreply, assign(socket, viewing_image_id: nil)}
   end
 
   def handle_event("delete_task", _params, socket) do
@@ -731,6 +824,8 @@ defmodule FrontSeatWeb.TaskLive do
       preview_available?: preview_available?(task),
       preview_command?: preview_command?(repository),
       preview_run: preview_run(socket),
+      # The registry, not the row, is the truth about a running check.
+      branch_sync_run: BranchSync.running(task.id),
       finalize_mode: finalize.mode,
       project_finalize_mode: finalize.project_mode,
       forge_known?: finalize.forge_known?,
@@ -762,6 +857,7 @@ defmodule FrontSeatWeb.TaskLive do
         (planning? && Agents.eligible_reviewers(task.work_type, project.id)) || [],
       repositories: (planning? && Projects.list_repositories(project.id)) || []
     )
+    |> stream_task_images()
     |> maybe_reset_edit_form()
     |> load_planners(task, project.id, planning?)
     |> NavContext.put_stats(Costs.project_spend_month(project.id))
@@ -903,6 +999,10 @@ defmodule FrontSeatWeb.TaskLive do
   end
 
   defp actionable_finding(_socket, _id), do: nil
+
+  defp stream_task_images(%{assigns: %{task: task}} = socket) do
+    stream(socket, :task_images, Images.list_task_images(task.id), reset: true)
+  end
 
   # A reload that lands mid-edit — a board broadcast, an agent event —
   # must not throw away what the user has typed.
@@ -1365,9 +1465,17 @@ defmodule FrontSeatWeb.TaskLive do
     put_flash(socket, :error, FlashMessages.finalize_error(reason))
   end
 
+  # Not state-bearing: the task row itself doesn't change, only the
+  # one thumbnail. A targeted stream_insert re-renders just that row
+  # instead of reloading the whole page around it.
+  defp ingest_event(socket, {:image_ready, image_id}) do
+    stream_insert(socket, :task_images, Images.get_image!(image_id))
+  end
+
   defp ingest_event(socket, _event), do: socket
 
   @state_bearing_events [
+    :branch_sync,
     :survey_started,
     :finalize_completed,
     :finalize_failed,
@@ -1382,6 +1490,11 @@ defmodule FrontSeatWeb.TaskLive do
     :survey_completed,
     :findings_changed
   ]
+
+  defp after_branch_sync(:ok, socket), do: {:noreply, load_task(socket)}
+
+  defp after_branch_sync({:error, reason}, socket),
+    do: {:noreply, put_flash(socket, :error, FlashMessages.branch_sync_error(reason))}
 
   defp state_bearing?(event) when is_tuple(event), do: elem(event, 0) in @state_bearing_events
   defp state_bearing?(_event), do: false
@@ -1519,6 +1632,9 @@ defmodule FrontSeatWeb.TaskLive do
           eligible_reviewers={@eligible_reviewers}
           edit_form={@edit_form}
           editing?={@editing?}
+          uploads={@uploads}
+          task_images={@streams.task_images}
+          viewing_image_id={@viewing_image_id}
           show_feedback?={@show_feedback?}
           finalize_mode={@finalize_mode}
           project_finalize_mode={@project_finalize_mode}
@@ -1561,6 +1677,8 @@ defmodule FrontSeatWeb.TaskLive do
           preview_available?={@preview_available?}
           preview_command?={@preview_command?}
           preview_run={@preview_run}
+          branch_sync_run={@branch_sync_run}
+          can_operate?={@can_operate?}
         />
         <TerminalTab.terminal_tab
           :if={@tab == :terminal}

@@ -1,6 +1,9 @@
 defmodule FrontSeat.FinalizerTest do
   use FrontSeat.DataCase, async: false
 
+  # Every failed finalization logs a warning carrying git's output.
+  @moduletag :capture_log
+
   import FrontSeat.AgentsFixtures
   import FrontSeat.GitHelpers
   import FrontSeat.ProjectsFixtures
@@ -146,6 +149,35 @@ defmodule FrontSeat.FinalizerTest do
       assert Tasks.get_task!(task.id).state == :review
     end
 
+    test "a push the remote rejects as stale names the rebase, logs git's output, and checks the branch" do
+      %{task: task, context: context, repository: repository} = reviewed_repo_task()
+      {:ok, _} = Git.commit_all(context.path, "add pricing")
+      {:ok, _} = Git.push(context.path, context.branch_name)
+      commit_on_origin!(repository.git_url, "hotfix.md", "by hand\n", context.branch_name)
+      Phoenix.PubSub.subscribe(FrontSeat.PubSub, Tasks.task_topic(task.id))
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert {:error, {:push_failed, {:remote, remote}} = reason} = approve_sync(task)
+          assert Git.push_refusal(remote.output) == :stale
+
+          message = Finalizer.error_message(reason)
+          assert message =~ "Rebase in the Review tab"
+          assert message =~ "[rejected]"
+        end)
+
+      assert log =~ "task #{task.id}: finalization failed"
+      assert log =~ "failed to push some refs"
+
+      # The failure itself starts the check that feeds the Review tab's row.
+      task_id = task.id
+      assert_receive {:task_event, ^task_id, {:branch_sync, :behind}}, 5_000
+
+      sync = Tasks.get_task!(task_id).branch_sync
+      assert sync.against == :task_branch
+      assert sync.behind == 1
+    end
+
     test "prunes the worktree but keeps the remote branch the PR points at" do
       %{task: task, context: context} = reviewed_repo_task()
 
@@ -211,6 +243,39 @@ defmodule FrontSeat.FinalizerTest do
 
       refute Map.has_key?(outcome, :url)
       assert task.pr_url == nil
+    end
+
+    test "a stale feature branch is reported as a push failure, not as a moved default branch",
+         %{task: task, context: context, repository: repository} do
+      {:ok, _} = Git.commit_all(context.path, "add pricing")
+      {:ok, _} = Git.push(context.path, context.branch_name)
+      commit_on_origin!(repository.git_url, "hotfix.md", "by hand\n", context.branch_name)
+      Phoenix.PubSub.subscribe(FrontSeat.PubSub, Tasks.task_topic(task.id))
+
+      assert {:error, {:push_failed, {:remote, _remote}} = reason} = approve_sync(task)
+
+      message = Finalizer.error_message(reason)
+      assert message =~ "Rebase in the Review tab"
+      refute message =~ "main moved"
+
+      # The stale push starts a background branch check that fetches in the
+      # worktree; it shares remote-tracking refs with the base clone, so let
+      # it finish before fetching here.
+      task_id = task.id
+      assert_receive {:task_event, ^task_id, {:branch_sync, :behind}}, 5_000
+
+      # Nothing was merged: the feature push comes first.
+      {:ok, _} = Git.fetch(context.base_clone_path)
+      assert {:error, _} = Git.git(context.base_clone_path, ["show", "origin/main:pricing.html"])
+    end
+
+    test "a missing worktree reads the same as in Pull request mode", %{
+      task: task,
+      context: context
+    } do
+      File.rm_rf!(context.path)
+
+      assert {:error, {:push_failed, :worktree_missing}} = approve_sync(task)
     end
 
     test "a conflict keeps the task in Review and leaves the default branch alone",

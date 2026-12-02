@@ -10,6 +10,7 @@ defmodule FrontSeat.Executor.LocalSubprocess do
 
   alias FrontSeat.Executor.Context
   alias FrontSeat.Executor.EnvScrub
+  alias FrontSeat.Executor.StderrSink
   alias FrontSeat.Git
   alias FrontSeat.Projects
   alias FrontSeat.Tasks
@@ -65,15 +66,22 @@ defmodule FrontSeat.Executor.LocalSubprocess do
   end
 
   @impl FrontSeat.Executor
-  def spawn(%Context{path: path, env: env}, [executable | args], port_opts \\ []) do
+  def spawn(
+        %Context{path: path, env: env, stderr_path: stderr_path},
+        [executable | args],
+        port_opts \\ []
+      ) do
     case System.find_executable(executable) do
       nil ->
         {:error, {:executable_not_found, executable}}
 
       resolved ->
-        # stderr stays on the BEAM's stderr: for protocol traffic
-        # (JSON-RPC over stdout) merged stderr would corrupt frames.
+        # stderr is never merged: for protocol traffic (JSON-RPC over
+        # stdout) it would corrupt frames. It goes to the context's
+        # `stderr_path`, or stays on the BEAM's stderr without one.
         # Pass :stderr_to_stdout via port_opts when merging is wanted.
+        {resolved, args} = StderrSink.wrap(resolved, args, stderr_path)
+
         port =
           Port.open(
             {:spawn_executable, resolved},
@@ -93,7 +101,12 @@ defmodule FrontSeat.Executor.LocalSubprocess do
 
   @impl FrontSeat.Executor
   def teardown(context, opts) do
-    if Keyword.get(opts, :keep, true), do: :ok, else: discard(context)
+    if Keyword.get(opts, :keep, true) do
+      :ok
+    else
+      _ = File.rm(Workspace.harness_log(context.task_id))
+      discard(context)
+    end
   end
 
   defp discard(%Context{type: :worktree} = context) do

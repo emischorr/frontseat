@@ -2,7 +2,7 @@
 """frontseat-cli: file and list FrontSeat tasks from a terminal or an agent session.
 
 A thin client over the FrontSeat /api/v1 endpoints. Standard library only,
-Python 3.9+. Copy this one file onto your PATH; there is nothing to install.
+Python 3.10+. Copy this one file onto your PATH; there is nothing to install.
 See docs/cli.md in the FrontSeat repository.
 """
 

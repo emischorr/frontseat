@@ -3,7 +3,8 @@ defmodule Mix.Tasks.FrontSeat.Workspace.Clean do
 
   @moduledoc """
   Drops the per-task state on the workspace volume: `worktrees/`,
-  `tasks/`, `surveys/`, `merges/` and `agent-homes/`. Base clones under
+  `tasks/`, `surveys/`, `merges/`, `agent-homes/` and `harness-logs/`.
+  Base clones under
   `repos/` are kept, so a reset does not
   re-clone every repository — they are only pruned of the worktree
   registrations that were just removed. Without the prune a later
@@ -59,7 +60,7 @@ defmodule Mix.Tasks.FrontSeat.Workspace.Clean do
     # leave root-owned files a plain rm_rf cannot delete. A surviving
     # leftover warns instead of raising — a reset should not die halfway.
     Enum.each(
-      ["worktrees", "tasks", "surveys", "merges", "agent-homes"],
+      ["worktrees", "tasks", "surveys", "merges", "agent-homes", "harness-logs"],
       fn dir ->
         case Remover.remove_dir(Path.join(root, dir)) do
           :ok ->

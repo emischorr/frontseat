@@ -407,6 +407,7 @@ defmodule FakeAcpAgent do
 
   defp prompt(%{scenario: "crash"}, _id, session_id) do
     chunk(session_id, "about to crash")
+    IO.puts(:stderr, "fake harness: giving up")
     System.halt(3)
   end
 

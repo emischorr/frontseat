@@ -43,7 +43,7 @@ config :front_seat, FrontSeatWeb.Endpoint,
 config :front_seat, Oban,
   engine: Oban.Engines.Basic,
   repo: FrontSeat.Repo,
-  queues: [rollups: 1, dispatch: 5],
+  queues: [rollups: 1, dispatch: 5, images: 3],
   plugins: [
     {Oban.Plugins.Cron, crontab: [{"0 2 * * *", FrontSeat.Costs.RollupWorker}]}
   ]

@@ -1,4 +1,4 @@
-# Git plumbing & workspace (last updated: 2026-08-31, background finalization + PR reuse)
+# Git plumbing & workspace (last updated: 2026-12-02, harness stderr logs)
 
 Applies to `:repo`-target tasks of any work type; `:folder`-target
 tasks use a task folder and skip the branch/push flow.
@@ -14,6 +14,9 @@ tasks use a task folder and skip the branch/push flow.
   merges/task-<id>/         disposable worktree a Done merge is staged in
   agent-homes/task-<id>/    harness HOME for container runs — session state
                             that must survive container recreation
+  harness-logs/task-<id>.log  stderr of the task's harness processes
+                            (see agent-drivers.md); removed when the task
+                            is sent back to Planning
   harness/<version>/<flavor>/ staged harness runtime per libc flavor (musl/
                             glibc, matched to the task image by probe): a sh
                             wrapper, the bun runtime, and the adapter's
@@ -46,7 +49,8 @@ tasks use a task folder and skip the branch/push flow.
   of `ecto.drop` so its guard can still query the database) best-effort
   removes labeled task containers *first* — that is the only lever it
   has over processes still writing into the worktrees — then drops
-  `worktrees/`, `tasks/`, `surveys/`, `merges/` and `agent-homes/` and
+  `worktrees/`, `tasks/`, `surveys/`, `merges/`, `agent-homes/` and
+  `harness-logs/` and
   prunes the base clones, so a reset stops leaving orphans behind. It
   refuses to run for two separate reasons: any task with a live or
   pending run (`queued`, `dispatched`, `executing` in the database),
@@ -216,6 +220,58 @@ edges. Two consequences for the remote:
   above is what makes the *human's* second approve safe. Merge/squash
   have no equivalent dedupe; their protection is the pushed-first
   branch and the readable conflict error.
+
+## Branch sync: a branch the remote moved under
+
+A task's branch can fall behind while it sits in Review, and a push
+then fails with nothing but `! [rejected] … (non-fast-forward)`.
+`FrontSeat.BranchSync` finds that out before the human approves — and
+again right after an approve the remote rejected as stale
+(`Git.push_refusal/1 == :stale`).
+
+The check fetches, then compares the worktree against **one** ref:
+
+| Remote state | Compared against | Why |
+|---|---|---|
+| `origin/<task branch>` exists | that ref (`against: :task_branch`) | Commits there that the worktree lacks are what reject the push. |
+| the task branch was never pushed | `origin/<default branch>` (`against: :base_branch`) | Nothing published is rewritten by replaying the branch onto the new tip. |
+
+The default branch is deliberately not offered once the task branch is
+on the remote: rebasing a published branch onto it makes the next push
+non-fast-forward, which is the failure this exists to remove.
+
+`Git.behind_count/2` counts what the ref has that `HEAD` lacks;
+`Git.mergeable?/2` (`git merge-tree --write-tree`, in memory — the
+worktree is not touched) predicts whether it applies. The result lands
+in `tasks.branch_sync`:
+
+| `status` | Meaning |
+|---|---|
+| `:up_to_date` | Nothing to bring in. |
+| `:behind` | `behind` commits on `ref`, and they apply cleanly — Rebase is offered. |
+| `:conflicts` | They do not apply, or a rebase was tried and aborted; `detail` carries git's `CONFLICT` line. |
+| `:check_failed` | The fetch failed; `detail` is the `remote_failure/4` sentence. |
+
+**Rebase** is a human action (`BranchSync.rebase/2`, `:operate_task`):
+it commits the worktree's remainder — the same commit finalization
+would make — runs `git rebase <ref>` under the FrontSeat identity, and
+re-checks. On any conflict it runs `rebase --abort`, so the branch is
+exactly as it was; resolving a conflict is the agent's job, reached
+through Request changes. It is refused while reviewers still read the
+worktree, and while it runs `approve`, `request_changes` and
+`send_back_to_planning` answer `{:error, :branch_sync_running}`.
+
+Both jobs run in a `TaskSupervisor` worker holding the
+`{task_id, :sync}` live-run slot — one per task, independent of any
+browser tab — and announce `{:branch_sync, status}` on the task topic.
+Nothing durable marks a running job, so a restart needs no reconciler;
+a rebase it cut down is aborted by the next check
+(`Git.rebase_in_progress?/1`). The Review-entry check is gated by
+`:branch_sync_on_review` (default `true`, `false` in test).
+
+Not handled: a remote task branch that differs only because local
+history was *rewritten* has nothing to rebase onto, and the push stays
+rejected — FrontSeat never force-pushes.
 
 ## Credentials
 

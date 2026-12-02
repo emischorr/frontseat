@@ -45,7 +45,9 @@ note is the "how it works today" map.
   run, over the one `FrontSeat.Runtime.Registry` (`keys: :unique`,
   node-local — a restart empties it, honestly). Keys carry the run
   *kind*: `{task_id, :execute}` (the runner), `{task_id, :plan}` (the
-  survey), `{task_id, :review, agent_id}` (one per reviewer); key
+  survey), `{task_id, :review, agent_id}` (one per reviewer),
+  `{task_id, :finalize}` (the finalize worker), `{task_id, :sync}` (a
+  branch-sync check or rebase, its `op` in the meta); key
   uniqueness is the concurrency rule, and the executor-only views
   (`executor_count/0` for the capacity gate, `executor_task_ids/0` for
   the stalled-run check and container reaper) filter by kind.
@@ -109,6 +111,13 @@ note is the "how it works today" map.
   `run_state: :finalizing` marker `Tasks.begin_finalize/2` claims —
   never in the LiveView. PR creation is idempotent: an open PR/MR whose
   head is the task's branch is reused, not duplicated.
+- `FrontSeat.BranchSync` — whether a Review task's branch fell behind
+  the remote, and the human-triggered rebase that catches it up. A
+  supervised `TaskSupervisor` worker holding `{task_id, :sync}`; the
+  result is the `tasks.branch_sync` embed
+  (`FrontSeat.Tasks.BranchSync`), the running state is the slot. Runs
+  on Review entry and after a push the remote rejected as stale — see
+  [`git-workspace.md`](git-workspace.md).
 - `FrontSeat.Runtime.FinalizeReconciler` — blocking boot one-shot
   (gated off in test): resets `run_state: :finalizing` rows a restart
   orphaned back to `review/idle` with a `:finalize_interrupted`

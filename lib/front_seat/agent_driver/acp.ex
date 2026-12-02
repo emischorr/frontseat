@@ -62,6 +62,9 @@ defmodule FrontSeat.AgentDriver.Acp do
   alias FrontSeat.Agents
   alias FrontSeat.Executor.Context
   alias FrontSeat.Executor.EnvScrub
+  alias FrontSeat.Executor.StderrSink
+  alias FrontSeat.Git
+  alias FrontSeat.Workspace
 
   # Kinds a location-less permission request may auto-grant: AgentFeed's
   # provably-inert set plus execute — shell is bounded by the sandbox cwd
@@ -134,6 +137,12 @@ defmodule FrontSeat.AgentDriver.Acp do
 
   @impl GenServer
   def init(%{caller: caller, task: task, agent: agent, context: context, prompt: prompt}) do
+    stderr_path = Workspace.harness_log(context.task_id)
+    # Read before the spawn: the file is shared by every run of the task,
+    # and a failure should quote this run's output only.
+    stderr_offset = StderrSink.offset(stderr_path)
+    context = %{context | stderr_path: stderr_path}
+
     with {:ok, command} <- harness_command(agent),
          {:ok, conn} <- open_connection(agent, context, command) do
       ref = Connection.request(conn, "initialize", initialize_params(not context.read_only))
@@ -143,6 +152,7 @@ defmodule FrontSeat.AgentDriver.Acp do
          caller: caller,
          conn: conn,
          context: context,
+         stderr_offset: stderr_offset,
          prompt: prompt,
          session_id: task.acp_session_id,
          stage: {:initializing, ref},
@@ -230,7 +240,7 @@ defmodule FrontSeat.AgentDriver.Acp do
   def handle_info({:acp_closed, exit_status}, state) do
     finish(state, %{
       status: :error,
-      content: "agent process exited with status #{exit_status}",
+      content: "agent process exited with status #{exit_status}" <> stderr_detail(state),
       usage: settled_usage(state)
     })
   end
@@ -652,6 +662,16 @@ defmodule FrontSeat.AgentDriver.Acp do
       owner: self(),
       port_opener: fn -> context.executor.spawn(context, command) end
     )
+  end
+
+  # What the harness said on its way out — the only explanation an
+  # unexpected exit comes with. Redacted because it is persisted to the
+  # transcript.
+  defp stderr_detail(%{context: %Context{stderr_path: path}, stderr_offset: offset}) do
+    case StderrSink.tail(path, offset) do
+      "" -> ""
+      tail -> "\n\n" <> Git.redact(tail)
+    end
   end
 
   defp harness_command(agent) do

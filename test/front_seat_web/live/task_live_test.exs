@@ -1,5 +1,6 @@
 defmodule FrontSeatWeb.TaskLiveTest do
   use FrontSeatWeb.ConnCase, async: true
+  use Oban.Testing, repo: FrontSeat.Repo
 
   # Requeue actions kick the real scheduler, whose TaskRunner exits on
   # the DB sandbox outside this test's ownership — expected noise.
@@ -8,14 +9,19 @@ defmodule FrontSeatWeb.TaskLiveTest do
   import Phoenix.LiveViewTest
   import FrontSeat.AgentsFixtures
   import FrontSeat.GitHelpers
+  import FrontSeat.ImagesFixtures
   import FrontSeat.ProjectsFixtures
   import FrontSeat.TasksFixtures
 
   alias FrontSeat.AgentFeed
   alias FrontSeat.Executor.LocalSubprocess
   alias FrontSeat.Findings.Finding
+  alias FrontSeat.ImageStore
+  alias FrontSeat.Images
+  alias FrontSeat.Images.ThumbnailWorker
   alias FrontSeat.Repo
   alias FrontSeat.Reviews.Review
+  alias FrontSeat.Runtime.LiveRuns
   alias FrontSeat.Tasks
   alias FrontSeatWeb.DiffComponents
 
@@ -311,6 +317,134 @@ defmodule FrontSeatWeb.TaskLiveTest do
 
       assert [%{id: reviewer_id}] = Tasks.reviewers(task.id)
       assert reviewer_id == reviewer.id
+    end
+  end
+
+  describe "image attachments" do
+    defp png_upload(name) do
+      data = png_bytes()
+      %{name: name, content: data, size: byte_size(data), type: "image/png"}
+    end
+
+    test "dropping an image attaches it and shows a pending thumbnail", %{conn: conn} do
+      project = project_fixture()
+      task = task_fixture(project.id)
+
+      {:ok, view, _html} = live(conn, task_path(project, task))
+      view |> element("#toggle-edit") |> render_click()
+
+      upload = file_input(view, "#task-edit-form", :images, [png_upload("shot.png")])
+      render_upload(upload, "shot.png")
+
+      [image] = Images.list_task_images(task.id)
+      assert image.filename == "shot.png"
+      assert image.status == :pending
+      assert has_element?(view, "#task-images")
+      refute has_element?(view, "#task-images img")
+    end
+
+    test "a processed image's thumbnail appears once the Oban job runs", %{conn: conn} do
+      project = project_fixture()
+      task = task_fixture(project.id)
+
+      {:ok, view, _html} = live(conn, task_path(project, task))
+      view |> element("#toggle-edit") |> render_click()
+
+      upload = file_input(view, "#task-edit-form", :images, [png_upload("shot.png")])
+      render_upload(upload, "shot.png")
+
+      [image] = Images.list_task_images(task.id)
+      assert :ok = perform_job(ThumbnailWorker, %{image_id: image.id, task_id: task.id})
+
+      assert render(view) =~ "/images/#{image.id}/thumbnail"
+    end
+
+    test "clicking a ready thumbnail opens the overlay, clicking it again closes it", %{
+      conn: conn
+    } do
+      project = project_fixture()
+      task = task_fixture(project.id)
+      image = image_fixture(task)
+      {:ok, _image} = Images.mark_processed(image.id, 4, 4, 100, image.storage_key)
+
+      {:ok, view, _html} = live(conn, task_path(project, task))
+      view |> element("#toggle-edit") |> render_click()
+
+      refute has_element?(view, "#image-overlay")
+
+      view |> element("button[phx-click='view_image']") |> render_click()
+      assert has_element?(view, "#image-overlay")
+
+      view |> element("#image-overlay") |> render_click()
+      refute has_element?(view, "#image-overlay")
+    end
+
+    defp ready_image_fixture(task) do
+      image = image_fixture(task)
+      {:ok, image} = Images.mark_processed(image.id, 4, 4, 100, image.storage_key)
+      image
+    end
+
+    test "thumbnails show when viewing a task, without a delete button", %{conn: conn} do
+      project = project_fixture()
+      task = task_fixture(project.id)
+      image = ready_image_fixture(task)
+
+      {:ok, view, _html} = live(conn, task_path(project, task))
+
+      assert has_element?(view, "#task-images-view #task_images-#{image.id} img")
+      refute has_element?(view, "#delete-image-#{image.id}")
+
+      view |> element("#task-images-view button[phx-click='view_image']") |> render_click()
+      assert has_element?(view, "#image-overlay")
+    end
+
+    test "thumbnails stay visible once the task has left planning", %{conn: conn} do
+      project = project_fixture()
+      task = task_fixture(project.id)
+      image = ready_image_fixture(task)
+      task = put_context!(task, %{state: :review})
+
+      {:ok, view, _html} = live(conn, task_path(project, task, "task"))
+
+      assert has_element?(view, "#task-images-view #task_images-#{image.id}")
+    end
+
+    test "the gallery survives cancelling an edit and a tab round-trip", %{conn: conn} do
+      project = project_fixture()
+      task = task_fixture(project.id)
+      image = ready_image_fixture(task)
+
+      {:ok, view, _html} = live(conn, task_path(project, task))
+
+      view |> element("#toggle-edit") |> render_click()
+      assert has_element?(view, "#task-images #task_images-#{image.id}")
+
+      view |> element("#cancel-edit") |> render_click()
+      assert has_element?(view, "#task-images-view #task_images-#{image.id}")
+
+      render_patch(view, task_path(project, task, "agent"))
+      refute has_element?(view, "#task-images-view")
+
+      render_patch(view, task_path(project, task, "task"))
+      assert has_element?(view, "#task-images-view #task_images-#{image.id}")
+    end
+
+    test "deleting an image removes it from the task and the filesystem", %{conn: conn} do
+      project = project_fixture()
+      task = task_fixture(project.id)
+      image = image_fixture(task)
+
+      {:ok, view, _html} = live(conn, task_path(project, task))
+      view |> element("#toggle-edit") |> render_click()
+
+      assert has_element?(view, "#task-images #task_images-#{image.id}")
+
+      view |> element("#delete-image-#{image.id}") |> render_click()
+
+      refute has_element?(view, "#task_images-#{image.id}")
+      assert Images.list_task_images(task.id) == []
+      assert {:error, _reason} = ImageStore.impl().get(image.storage_key)
     end
   end
 
@@ -828,6 +962,121 @@ defmodule FrontSeatWeb.TaskLiveTest do
       assert task.state == :planning
       assert task.branch_name == nil
       assert task.acp_session_id == nil
+    end
+  end
+
+  describe "branch sync row" do
+    defp review_view(conn, sync \\ nil) do
+      %{task: task, project: project} = runnable_task_fixture()
+      task = task |> executing_task() |> put_context!(%{state: :review, run_state: :idle})
+      if sync, do: {:ok, _task} = Tasks.put_branch_sync(task.id, sync)
+
+      {:ok, view, _html} = live(conn, task_path(project, task, "review"))
+      %{view: view, task: task}
+    end
+
+    test "stays hidden while the branch is up to date or unchecked", %{conn: conn} do
+      %{view: view} = review_view(conn)
+      refute has_element?(view, "#branch-sync")
+
+      %{view: view} = review_view(conn, %{status: :up_to_date})
+      refute has_element?(view, "#branch-sync")
+    end
+
+    test "offers the rebase when the remote copy of the branch moved", %{conn: conn} do
+      %{view: view} =
+        review_view(conn, %{
+          status: :behind,
+          against: :task_branch,
+          ref: "origin/frontseat/task-1-x",
+          behind: 2
+        })
+
+      assert has_element?(view, "#branch-sync[data-status=behind]")
+      assert render(element(view, "#branch-sync-message")) =~ "2 commits"
+      assert has_element?(view, "#branch-sync-rebase")
+      refute has_element?(view, "#branch-sync-recheck")
+    end
+
+    test "sends a conflict to Request changes instead of offering the rebase", %{conn: conn} do
+      %{view: view} =
+        review_view(conn, %{
+          status: :conflicts,
+          against: :base_branch,
+          ref: "origin/main",
+          behind: 1,
+          detail: "CONFLICT (content): Merge conflict in README.md"
+        })
+
+      assert has_element?(view, "#branch-sync[data-status=conflicts]")
+      assert render(element(view, "#branch-sync-message")) =~ "request changes"
+      assert render(element(view, "#branch-sync-detail")) =~ "README.md"
+      refute has_element?(view, "#branch-sync-rebase")
+      assert has_element?(view, "#branch-sync-recheck")
+    end
+
+    test "shows the running check from the registry, then its result", %{conn: conn} do
+      %{view: view, task: task} = review_view(conn)
+
+      # Standing in for the worker: the slot is the truth about a running
+      # check, the event only the hint to look.
+      :ok = LiveRuns.register(task.id, :sync, %{op: :check})
+      send(view.pid, {:task_event, task.id, {:branch_sync, :checking}})
+
+      assert has_element?(view, "#branch-sync[data-status=checking]")
+      refute has_element?(view, "#branch-sync-rebase")
+
+      :ok = LiveRuns.unregister(task.id, :sync)
+
+      {:ok, _task} =
+        Tasks.put_branch_sync(task.id, %{
+          status: :behind,
+          against: :base_branch,
+          ref: "origin/main",
+          behind: 1
+        })
+
+      send(view.pid, {:task_event, task.id, {:branch_sync, :behind}})
+
+      assert has_element?(view, "#branch-sync[data-status=behind]")
+      assert render(element(view, "#branch-sync-message")) =~ "origin/main has 1 commit"
+    end
+
+    @tag :tmp_dir
+    test "a rebase that cannot start says why", %{conn: conn, tmp_dir: tmp_dir} do
+      %{task: task, project: project} = runnable_task_fixture()
+
+      task =
+        task
+        |> executing_task()
+        |> put_context!(%{
+          state: :review,
+          run_state: :idle,
+          worktree_path: tmp_dir,
+          branch_name: "frontseat/task-x"
+        })
+
+      {:ok, _task} =
+        Tasks.put_branch_sync(task.id, %{
+          status: :behind,
+          against: :base_branch,
+          ref: "origin/main",
+          behind: 1
+        })
+
+      {:ok, view, _html} = live(conn, task_path(project, task, "review"))
+      :ok = LiveRuns.register(task.id, {:review, 1})
+
+      html = view |> element("#branch-sync-rebase") |> render_click()
+      assert html =~ "Reviewers are still reading this worktree"
+    end
+
+    test "is not shown outside Review", %{conn: conn} do
+      %{task: task, project: project} = runnable_task_fixture()
+      {:ok, _task} = Tasks.put_branch_sync(task.id, %{status: :behind, ref: "origin/main"})
+
+      {:ok, view, _html} = live(conn, task_path(project, task, "review"))
+      refute has_element?(view, "#branch-sync")
     end
   end
 

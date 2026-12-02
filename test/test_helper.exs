@@ -24,6 +24,24 @@ end
 
 File.rm_rf!(workspace_root)
 
+# Same tripwire as above, for the image attachment store.
+image_storage_path = Path.expand(Application.fetch_env!(:front_seat, :image_storage_path))
+
+unless String.starts_with?(image_storage_path, project_dir <> "/") do
+  raise """
+  refusing to delete image_storage_path:
+
+      #{image_storage_path}
+
+  It is outside the project directory (#{project_dir}). The test suite
+  wipes image_storage_path before running; a root outside the checkout
+  is real data, not test scratch. TEST_IMAGE_STORAGE_PATH must resolve
+  to a path inside the checkout.
+  """
+end
+
+File.rm_rf!(image_storage_path)
+
 # The suite runs as a licensed (:owner) instance, so gated features —
 # container execution today — are exercised by the ordinary tests instead
 # of being refused everywhere. Tests that assert the gate itself install a

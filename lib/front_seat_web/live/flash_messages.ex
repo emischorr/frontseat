@@ -38,6 +38,9 @@ defmodule FrontSeatWeb.FlashMessages do
       "A planning agent is still surveying this task. Wait for it to finish " <>
         "before starting the run."
 
+  def transition_error(:branch_sync_running),
+    do: "This task's branch is being rebased. Wait for it to finish."
+
   def transition_error(:unauthorized),
     do: "You don't have permission to do that."
 
@@ -68,7 +71,20 @@ defmodule FrontSeatWeb.FlashMessages do
   def finalize_error(:invalid_state), do: transition_error(:invalid_state)
   def finalize_error(:finalizing), do: "This task is already being finalized."
   def finalize_error(:unauthorized), do: transition_error(:unauthorized)
+  def finalize_error(:branch_sync_running), do: transition_error(:branch_sync_running)
   def finalize_error(other), do: FrontSeat.Finalizer.error_message(other)
+
+  @doc """
+  Explains why a branch check or rebase could not start.
+  """
+  @spec branch_sync_error(term()) :: String.t()
+  def branch_sync_error(:already_running),
+    do: "The branch is already being checked or rebased."
+
+  def branch_sync_error(:reviewers_running),
+    do: "Reviewers are still reading this worktree. Rebase once they have finished."
+
+  def branch_sync_error(other), do: transition_error(other)
 
   @doc """
   Explains why an agent refinement could not start.
@@ -121,6 +137,26 @@ defmodule FrontSeatWeb.FlashMessages do
     do: "A planning agent is still surveying this task. Wait for it to finish before deleting."
 
   def delete_error(other), do: "Delete failed: #{inspect(other)}"
+
+  @doc """
+  Explains why an image could not be attached to, or removed from, a
+  task.
+  """
+  @spec image_error(term()) :: String.t()
+  def image_error(:unsupported_content_type),
+    do: "Only JPEG, PNG, and GIF images are supported."
+
+  def image_error(:too_large), do: "That image is larger than this instance allows."
+
+  def image_error(:duplicate_filename),
+    do: "An image with that filename is already attached — rename it and try again."
+
+  def image_error(:unauthorized), do: transition_error(:unauthorized)
+
+  def image_error(:invalid_state),
+    do: "Images can only be attached or removed while the task is in Planning."
+
+  def image_error(other), do: "Could not attach that image: #{inspect(other)}"
 
   defp usage_summary(usage) do
     [

@@ -14,6 +14,22 @@ defmodule FrontSeat.GitTest do
 
   @forge {:github, "acme", "assistant"}
 
+  # A push the remote rejected because its copy of the branch has commits
+  # the local one lacks. No `remote:` line — the reason is in the
+  # ref-status line only.
+  @stale_push_output """
+  To https://github.com/acme/assistant
+   ! [rejected]        frontseat/task-1-x -> frontseat/task-1-x (non-fast-forward)
+  error: failed to push some refs to 'https://github.com/acme/assistant'
+  hint: Updates were rejected because the tip of your current branch is behind
+  """
+
+  @workflow_push_output """
+  To https://github.com/acme/assistant
+   ! [remote rejected] frontseat/task-1-x -> frontseat/task-1-x (refusing to allow a Personal Access Token to create or update workflow `.github/workflows/ci.yml` without `workflow` scope)
+  error: failed to push some refs to 'https://github.com/acme/assistant'
+  """
+
   describe "forge/1" do
     test "classifies remotes" do
       assert Git.forge("https://github.com/acme/site.git") == {:github, "acme", "site"}
@@ -52,6 +68,41 @@ defmodule FrontSeat.GitTest do
     test "falls back to the last line when nothing is tagged" do
       assert Git.failure_reason("first\nlast\n") == "last"
       assert Git.failure_reason("") == ""
+    end
+
+    test "prefers the ref-status line over the generic push trailer" do
+      assert Git.failure_reason(@stale_push_output) ==
+               "! [rejected]        frontseat/task-1-x -> frontseat/task-1-x (non-fast-forward)"
+    end
+
+    test "still prefers a remote's own line when a rejected push carries one" do
+      output = """
+      remote: error: GH006: Protected branch update failed for refs/heads/main.
+       ! [remote rejected] HEAD -> main (protected branch hook declined)
+      error: failed to push some refs to 'https://github.com/acme/assistant'
+      """
+
+      assert Git.failure_reason(output) =~ "GH006"
+    end
+
+    test "keeps the trailer when it is all git said" do
+      output = "error: failed to push some refs to 'https://github.com/acme/assistant'\n"
+      assert Git.failure_reason(output) == String.trim(output)
+    end
+  end
+
+  describe "push_refusal/1" do
+    test "recognises a remote branch that moved" do
+      assert Git.push_refusal(@stale_push_output) == :stale
+      assert Git.push_refusal(" ! [rejected] a -> a (fetch first)\n") == :stale
+    end
+
+    test "recognises a token without the workflow permission" do
+      assert Git.push_refusal(@workflow_push_output) == :workflow_scope
+    end
+
+    test "leaves everything else to the credential classes" do
+      assert Git.push_refusal(@write_denied_output) == :other
     end
   end
 
@@ -151,6 +202,26 @@ defmodule FrontSeat.GitTest do
 
       assert Git.remote_failure("push the branch", output, @forge, true) ==
                "could not push the branch: #{String.trim(output)}"
+    end
+
+    test "points a stale remote branch at the rebase, whatever the credentials" do
+      message = Git.remote_failure("push the branch", @stale_push_output, @forge, true)
+
+      assert message =~ "commits the task's worktree does not have"
+      assert message =~ "Rebase in the Review tab"
+      assert message =~ "(non-fast-forward)"
+      refute message =~ "failed to push some refs"
+    end
+
+    test "names the workflow permission when a workflow file was refused" do
+      message = Git.remote_failure("push the branch", @workflow_push_output, @forge, true)
+
+      assert message =~ "GITHUB_TOKEN in the project env store"
+      assert message =~ "Workflows: Read and write"
+      assert message =~ ".github/workflows/ci.yml"
+
+      ambient = Git.remote_failure("push the branch", @workflow_push_output, @forge, false)
+      assert ambient =~ "the server's git credentials"
     end
 
     test "redacts a credential that leaked into the git output" do

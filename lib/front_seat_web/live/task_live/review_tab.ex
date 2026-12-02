@@ -9,6 +9,11 @@ defmodule FrontSeatWeb.TaskLive.ReviewTab do
   frame — the tab's own URL bar, history, and devtools are the
   toolbar). The link goes through `/preview/launch/:task_id`, the only
   web surface that turns a task into a preview URL.
+
+  Below it, a branch-sync strip appears while a Review task's branch is
+  being checked against the remote, and stays when the check found it
+  behind — with a Rebase button when that would apply cleanly
+  (`FrontSeat.BranchSync`).
   """
   use FrontSeatWeb, :html
 
@@ -16,6 +21,7 @@ defmodule FrontSeatWeb.TaskLive.ReviewTab do
   import FrontSeatWeb.TaskLive.FindingsComponents
 
   alias FrontSeat.Git.DiffFile
+  alias FrontSeat.Tasks.BranchSync
 
   attr :task, :map, required: true
   attr :reviews, :list, required: true
@@ -43,6 +49,8 @@ defmodule FrontSeatWeb.TaskLive.ReviewTab do
   attr :preview_available?, :boolean, default: false
   attr :preview_command?, :boolean, default: false
   attr :preview_run, :any, default: :stopped
+  attr :branch_sync_run, :atom, default: nil, doc: ":check, :rebase, or nil when idle"
+  attr :can_operate?, :boolean, default: false
 
   def review_tab(assigns) do
     ~H"""
@@ -52,6 +60,13 @@ defmodule FrontSeatWeb.TaskLive.ReviewTab do
         task_id={@task.id}
         preview_command?={@preview_command?}
         preview_run={@preview_run}
+      />
+
+      <.sync_strip
+        :if={sync_strip?(@task, @branch_sync_run)}
+        sync={@task.branch_sync}
+        run={@branch_sync_run}
+        can_operate?={@can_operate?}
       />
 
       <div
@@ -163,6 +178,141 @@ defmodule FrontSeatWeb.TaskLive.ReviewTab do
     </div>
     """
   end
+
+  attr :sync, :any, default: nil
+  attr :run, :atom, default: nil
+  attr :can_operate?, :boolean, default: false
+
+  # A running job outranks the stored result: that result is what the
+  # job is about to replace.
+  defp sync_strip(assigns) do
+    assigns = assign(assigns, :view, sync_view(assigns.run, assigns.sync))
+
+    ~H"""
+    <div
+      id="branch-sync"
+      data-status={@view.status}
+      class="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border bg-surface px-4 py-1.5 sm:px-6"
+    >
+      <span class="text-[11px] font-semibold uppercase tracking-wider text-text3">
+        Branch
+      </span>
+
+      <span class={[
+        "inline-flex min-w-0 items-center gap-1.5 text-[11.5px]",
+        if(@view.warn?, do: "text-warn", else: "text-text2")
+      ]}>
+        <.pulse_dot :if={@view.busy?} class="bg-accent" />
+        <.icon
+          :if={!@view.busy?}
+          name={if @view.warn?, do: "hero-exclamation-triangle", else: "hero-arrow-path"}
+          class="size-3.5 shrink-0"
+        />
+        <span id="branch-sync-message">{@view.message}</span>
+      </span>
+
+      <div class="ml-auto flex items-center gap-2">
+        <button
+          :if={@view.action == :rebase && @can_operate?}
+          id="branch-sync-rebase"
+          type="button"
+          phx-click="rebase_branch"
+          phx-disable-with="Rebasing…"
+          class="rounded-[9px] bg-accent px-3 py-1 text-[11.5px] font-semibold text-white transition-opacity hover:opacity-90"
+        >
+          Rebase
+        </button>
+        <button
+          :if={@view.action == :recheck && @can_operate?}
+          id="branch-sync-recheck"
+          type="button"
+          phx-click="recheck_branch"
+          phx-disable-with="Checking…"
+          class="rounded-[9px] border border-border bg-surface2 px-3 py-1 text-[11.5px] font-semibold text-text2 transition-colors hover:text-text"
+        >
+          Check again
+        </button>
+      </div>
+    </div>
+    <p
+      :if={@view.detail}
+      id="branch-sync-detail"
+      class="shrink-0 border-b border-border bg-surface px-4 py-1.5 font-mono text-[11px] text-text3 sm:px-6"
+    >
+      {@view.detail}
+    </p>
+    """
+  end
+
+  # Only in Review, where the branch is about to be pushed and nobody is
+  # writing to it.
+  defp sync_strip?(%{state: :review, target: :repo} = task, run) do
+    run != nil or BranchSync.actionable?(task.branch_sync)
+  end
+
+  defp sync_strip?(_task, _run), do: false
+
+  defp sync_view(:check, _sync) do
+    sync_view(%{
+      status: :checking,
+      busy?: true,
+      message: "Checking whether the branch is up to date with the remote…"
+    })
+  end
+
+  defp sync_view(:rebase, sync) do
+    sync_view(%{status: :rebasing, busy?: true, message: "Rebasing onto #{sync_ref(sync)}…"})
+  end
+
+  defp sync_view(nil, %BranchSync{status: :behind, against: :task_branch} = sync) do
+    sync_view(%{
+      status: :behind,
+      action: :rebase,
+      message:
+        "The remote copy of this branch has #{commits(sync.behind)} this worktree " <>
+          "lacks — approving would be rejected until it is rebased."
+    })
+  end
+
+  defp sync_view(nil, %BranchSync{status: :behind} = sync) do
+    sync_view(%{
+      status: :behind,
+      action: :rebase,
+      message: "#{sync.ref} has #{commits(sync.behind)} this branch was not built on."
+    })
+  end
+
+  defp sync_view(nil, %BranchSync{status: :conflicts} = sync) do
+    sync_view(%{
+      status: :conflicts,
+      warn?: true,
+      action: :recheck,
+      detail: sync.detail,
+      message:
+        "This branch conflicts with #{sync.ref} and cannot be rebased automatically — " <>
+          "request changes so the agent rebases onto it and resolves the conflicts."
+    })
+  end
+
+  defp sync_view(nil, %BranchSync{status: :check_failed} = sync) do
+    sync_view(%{
+      status: :check_failed,
+      warn?: true,
+      action: :recheck,
+      detail: sync.detail,
+      message: "Could not check the branch against the remote."
+    })
+  end
+
+  defp sync_view(view) do
+    Map.merge(%{busy?: false, warn?: false, action: nil, detail: nil}, view)
+  end
+
+  defp sync_ref(%BranchSync{ref: ref}) when is_binary(ref), do: ref
+  defp sync_ref(_sync), do: "the remote"
+
+  defp commits(1), do: "1 commit"
+  defp commits(count), do: "#{count} commits"
 
   defp run_status_label(:starting), do: "Starting…"
   defp run_status_label(:ready), do: "Running"

@@ -41,6 +41,9 @@ defmodule FrontSeatWeb.TaskLive.TaskTab do
   attr :eligible_reviewers, :list, default: []
   attr :edit_form, :any, required: true
   attr :editing?, :boolean, default: false
+  attr :uploads, :map, required: true
+  attr :task_images, :any, required: true
+  attr :viewing_image_id, :any, default: nil
   attr :show_feedback?, :boolean, default: false
   attr :finalize_mode, :atom, default: :pull_request
   attr :project_finalize_mode, :atom, default: :pull_request
@@ -107,11 +110,15 @@ defmodule FrontSeatWeb.TaskLive.TaskTab do
           decisions={@decisions}
           editable?={@task.state == :planning && @can_edit?}
           editing?={@editing? && @task.state == :planning}
+          uploads={@uploads}
+          task_images={@task_images}
           delete_hint={
             @survey_pending? &&
               "A planning agent is still surveying this task. Wait for it to finish before deleting."
           }
         />
+
+        <.image_overlay task={@task} viewing_image_id={@viewing_image_id} />
 
         <.planning_card
           task={@task}
@@ -178,6 +185,8 @@ defmodule FrontSeatWeb.TaskLive.TaskTab do
   attr :decisions, :string, default: ""
   attr :editable?, :boolean, required: true
   attr :editing?, :boolean, required: true
+  attr :uploads, :map, required: true
+  attr :task_images, :any, required: true
   attr :delete_hint, :any, default: nil
 
   defp description_card(assigns) do
@@ -243,6 +252,7 @@ defmodule FrontSeatWeb.TaskLive.TaskTab do
             {priority_label(@task.priority)}
           </span>
         </div>
+        <.image_gallery id="task-images-view" task={@task} images={@task_images} />
       </div>
 
       <.form
@@ -269,12 +279,119 @@ defmodule FrontSeatWeb.TaskLive.TaskTab do
             options={[Low: "low", Normal: "normal", High: "high", Urgent: "urgent"]}
           />
         </div>
+
+        <div
+          class="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-border bg-surface2 px-4 py-6 text-center transition-colors hover:border-accent"
+          phx-drop-target={@uploads.images.ref}
+        >
+          <.icon name="hero-photo" class="size-6 text-text3" />
+          <label for={@uploads.images.ref} class="cursor-pointer text-[13px] text-text2">
+            <span class="font-semibold text-accent">Click to upload</span> or drag and drop images
+          </label>
+          <span class="text-[11px] text-text3">JPG, PNG or GIF</span>
+          <.live_file_input upload={@uploads.images} class="sr-only" />
+        </div>
+
+        <p :for={err <- upload_errors(@uploads.images)} class="text-[12px] text-del-text">
+          {upload_error_to_string(err)}
+        </p>
+        <div :for={entry <- @uploads.images.entries}>
+          <p :for={err <- upload_errors(@uploads.images, entry)} class="text-[12px] text-del-text">
+            {entry.client_name}: {upload_error_to_string(err)}
+          </p>
+        </div>
+
+        <.image_gallery id="task-images" task={@task} images={@task_images} deletable?={true} />
+
         <div class="flex justify-end gap-2">
           <.button type="button" phx-click="toggle_edit" id="cancel-edit">Cancel</.button>
           <.button variant="primary" type="submit" phx-disable-with="Saving…">Save</.button>
         </div>
       </.form>
     </.section_card>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :task, :map, required: true
+  attr :images, :any, required: true
+  attr :deletable?, :boolean, default: false
+
+  # Rendered once per mode (view and edit) under different ids, never
+  # both at once — `TaskLive` re-streams whenever one of them mounts.
+  defp image_gallery(assigns) do
+    ~H"""
+    <div id={@id} phx-update="stream" class="flex flex-wrap items-end gap-2 [&:not(:has(*))]:hidden">
+      <div
+        :for={{id, image} <- @images}
+        id={id}
+        class="relative shrink-0 overflow-hidden rounded-lg border border-border bg-surface2"
+      >
+        <button
+          :if={image.status == :ready}
+          type="button"
+          phx-click="view_image"
+          phx-value-id={image.id}
+          class="block cursor-pointer transition-opacity hover:opacity-90"
+          title={image.filename}
+        >
+          <img
+            src={~p"/projects/#{@task.project_id}/tasks/#{@task.id}/images/#{image.id}/thumbnail"}
+            alt={image.filename}
+            class="block h-auto max-h-[150px] w-auto max-w-full"
+          />
+        </button>
+        <div
+          :if={image.status != :ready}
+          class="flex size-20 flex-col items-center justify-center gap-1"
+          title={image.filename}
+        >
+          <span
+            :if={image.status == :pending}
+            class="size-2 animate-pulse rounded-full bg-text3"
+          />
+          <span :if={image.status == :failed} class="text-[10px] text-del-text">failed</span>
+        </div>
+        <button
+          :if={@deletable?}
+          type="button"
+          id={"delete-image-#{image.id}"}
+          phx-click="delete_image"
+          phx-value-id={image.id}
+          data-confirm="Remove this image?"
+          title="Remove image"
+          class="absolute bottom-1 right-1 flex size-6 cursor-pointer items-center justify-center rounded-md bg-del-bg text-del-text shadow-sm transition-transform hover:scale-110"
+        >
+          <.icon name="hero-trash" class="size-3.5" />
+        </button>
+      </div>
+    </div>
+    """
+  end
+
+  defp upload_error_to_string(:too_large), do: "That file is larger than this instance allows."
+  defp upload_error_to_string(:too_many_files), do: "Too many files — try fewer at a time."
+  defp upload_error_to_string(:not_accepted), do: "Only JPEG, PNG, and GIF images are supported."
+  defp upload_error_to_string(other), do: "Upload failed: #{inspect(other)}"
+
+  attr :task, :map, required: true
+  attr :viewing_image_id, :any, default: nil
+
+  # Clicking the backdrop (or the image itself, which fills it) closes
+  # it — one handler for both, since nothing here needs to distinguish.
+  defp image_overlay(assigns) do
+    ~H"""
+    <div
+      :if={@viewing_image_id}
+      id="image-overlay"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-6"
+      phx-click="close_image_overlay"
+    >
+      <img
+        src={~p"/projects/#{@task.project_id}/tasks/#{@task.id}/images/#{@viewing_image_id}"}
+        class="max-h-full max-w-[95vw] rounded-lg object-contain shadow-2xl"
+      />
+    </div>
     """
   end
 

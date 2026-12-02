@@ -538,6 +538,15 @@ above the bar instead of underneath it.
   `toggle_edit`, not a `JS.toggle` — a save or a background re-render
   would otherwise leave the form open over stale values, and
   `load_task/1` conversely leaves an open form's contents alone).
+  Attached images render as thumbnails (at most 150px high) under the
+  work type/priority pills in every state (`#task-images-view`), and
+  again inside the edit form (`#task-images`) below the drop zone,
+  where each tile carries a `data-confirm`-guarded trash button
+  (`Images.remove_from_task/3` — row, original and thumbnail). A
+  thumbnail opens the full image in `#image-overlay`. Both galleries
+  consume the one `:task_images` stream, so `TaskLive` re-streams it
+  whenever either mounts: `load_task/1`, `toggle_edit`, and a return to
+  the tab.
   The same planning-only actions row carries `#delete-task`, a
   `data-confirm`-guarded hard delete (`Runtime.delete_task/2`, which
   refuses while a survey runs and delegates to `Tasks.delete_task/2`)
@@ -865,6 +874,20 @@ above the bar instead of underneath it.
   guard. A capture-phase `scroll` listener is the backstop for scrollbar
   drags — that one is guarded by a 1s window so our own smooth scroll
   doesn't self-cancel. A `released` latch keeps one gesture to one push.
+
+  Below the preview strip a **branch-sync strip** (`#branch-sync`,
+  `data-status`) appears for a repo task in Review while its branch is
+  being checked against the remote ("Checking whether the branch is up
+  to date with the remote…") and stays when the check found it behind:
+  a **Rebase** button (`#branch-sync-rebase`) when the remote's commits
+  apply cleanly, a pointer to Request changes plus git's conflict line
+  (`#branch-sync-detail`) when they do not, and **Check again**
+  (`#branch-sync-recheck`) after a conflict or a failed check. Up to
+  date, it is not rendered. The running state comes from the live-run
+  registry (`branch_sync_run`), the result from `task.branch_sync`;
+  `{:branch_sync, _}` is a state-bearing task event, so the row and the
+  diff refresh when a job ends. Buttons need `:operate_task`. See
+  [`git-workspace.md`](git-workspace.md).
 - **Terminal tab** — a real shell into the task's execution context
   once one exists (placeholder copy otherwise). The LiveView resolves
   the directory with `Terminal.context_path/1` — the worktree for repo

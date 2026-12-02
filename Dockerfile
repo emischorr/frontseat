@@ -193,9 +193,10 @@ RUN printf 'export PATH="/opt/harness/bin:/opt/devcontainer/bin:$PATH"\n' > /etc
 # Mutable state, kept out of the release directory. Mount a volume here:
 # `home` is where the agent harness writes its own config and session state,
 # `workspace` holds base clones, task worktrees and task folders.
-RUN mkdir -p /data/home /data/workspace && chown -R "${USER}":"${USER}" /data
+RUN mkdir -p /data/home /data/workspace /data/images && chown -R "${USER}":"${USER}" /data
 ENV HOME=/data/home
 ENV WORKSPACE_ROOT=/data/workspace
+ENV IMAGE_STORAGE_PATH=/data/images
 
 # The harness reads `$SHELL` to decide what to run agent commands under, and a
 # container inherits none. Naming it here beats letting it fall back.

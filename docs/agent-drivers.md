@@ -1,4 +1,4 @@
-# Agent drivers (last updated: 2026-11-30, LiteLLM provider)
+# Agent drivers (last updated: 2026-12-02, harness stderr capture)
 
 `FrontSeat.AgentDriver` is the behaviour every way of running an agent
 implements. Callbacks: `start_run(task, agent, context, prompt)`,
@@ -141,6 +141,21 @@ output — needs its own payload budget) and `agent_thought_chunk`
     project/provider env always passes through and wins over the scrub
     on a name collision. Container execution is unaffected — sibling
     containers only ever get explicit `-e` env.
+  - **Harness stderr never reaches the instance log.** The driver
+    stamps `Context.stderr_path` (`Workspace.harness_log/1`,
+    `harness-logs/task-<id>.log`) and both executors launch through
+    `FrontSeat.Executor.StderrSink.wrap/3` — `sh -c 'exec "$@" 2>>file'`,
+    on the host even for container runs, so stdout framing is
+    untouched. The file is shared by every run of the task (execution,
+    reviewers, survey), appended to, and started over past 1 MB. When
+    the process exits under a run, the error result quotes the lines
+    *this* run wrote (last 20, each cut to 300 bytes, redacted).
+    Closing the pipe at the end of a turn makes the real adapter print
+    `query stream error: ACP connection closed` and a cleanup stack
+    trace on every run — that is harness teardown, not a failure, and
+    it now lands in this file. How a run actually ended is the
+    `TaskRunner` log line `run of task <id> (<agent>) ended: <status>
+    after <n>ms` (`:info`, `:warning` with the reason on error).
   - Tested against `test/support/fake_acp_agent.exs`, a scripted
     stdio agent with happy/tool_updates/writes_file/permission/
     elicitation/terminal/crash/resume scenarios. The `elicitation`

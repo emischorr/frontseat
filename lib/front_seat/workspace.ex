@@ -75,6 +75,15 @@ defmodule FrontSeat.Workspace do
   end
 
   @doc """
+  Where a task's harness processes write their stderr — off the
+  protocol pipe and out of the instance log.
+  """
+  @spec harness_log(pos_integer()) :: String.t()
+  def harness_log(task_id) do
+    Path.join([root(), "harness-logs", "task-#{task_id}.log"])
+  end
+
+  @doc """
   The staged harness binary sibling containers execute, per libc flavor
   — bun-compiled binaries are dynamically linked, so a musl image and a
   glibc image need different ones (ADR-0006). Versioned so an image

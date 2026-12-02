@@ -86,6 +86,22 @@ config :front_seat,
   # a POSIX rm works; override for air-gapped registries.
   maintenance_image: System.get_env("MAINTENANCE_IMAGE", "alpine:3.20")
 
+# Root directory for uploaded task image attachments (FrontSeat.ImageStore.
+# Filesystem). Same test-env carve-out as workspace_root above, for the
+# same reason: kept separate from dev data and wiped independently.
+image_storage_path =
+  case config_env() do
+    :test -> System.get_env("TEST_IMAGE_STORAGE_PATH", Path.expand("tmp/test_images"))
+    _dev_or_prod -> System.get_env("IMAGE_STORAGE_PATH", Path.expand("workspace/images"))
+  end
+
+config :front_seat,
+  image_storage_path: image_storage_path,
+  image_max_dimension_px: String.to_integer(System.get_env("IMAGE_MAX_DIMENSION_PX", "4048")),
+  image_max_bytes: String.to_integer(System.get_env("IMAGE_MAX_BYTES", "15728640")),
+  image_thumbnail_max_height_px:
+    String.to_integer(System.get_env("IMAGE_THUMBNAIL_MAX_HEIGHT_PX", "150"))
+
 # Container executor (ADR-0003/0004/0005). How sibling task containers see
 # the workspace: a named volume when WORKSPACE_VOLUME is set (the deployed
 # stack), a HOST_DATA_ROOT bind as the escape hatch, else a bind of
