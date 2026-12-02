@@ -1,7 +1,8 @@
 # ADR-0018: The CLI is a single-file Python script outside the Elixir app, with a skill as the agent interface
 
 Date: 2026-11-14
-Status: accepted
+
+Status: accepted. Superseded in part by ADR-0019 (the Python 3.9 floor)
 
 ## Context
 

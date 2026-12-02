@@ -250,12 +250,20 @@ defmodule FrontSeat.FinalizerTest do
       {:ok, _} = Git.commit_all(context.path, "add pricing")
       {:ok, _} = Git.push(context.path, context.branch_name)
       commit_on_origin!(repository.git_url, "hotfix.md", "by hand\n", context.branch_name)
+      Phoenix.PubSub.subscribe(FrontSeat.PubSub, Tasks.task_topic(task.id))
 
       assert {:error, {:push_failed, {:remote, _remote}} = reason} = approve_sync(task)
 
       message = Finalizer.error_message(reason)
       assert message =~ "Rebase in the Review tab"
       refute message =~ "main moved"
+
+      # The stale push starts a background branch check that fetches in the
+      # worktree; it shares remote-tracking refs with the base clone, so let
+      # it finish before fetching here.
+      task_id = task.id
+      assert_receive {:task_event, ^task_id, {:branch_sync, :behind}}, 5_000
+
       # Nothing was merged: the feature push comes first.
       {:ok, _} = Git.fetch(context.base_clone_path)
       assert {:error, _} = Git.git(context.base_clone_path, ["show", "origin/main:pricing.html"])

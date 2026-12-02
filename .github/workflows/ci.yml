@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   precommit:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     env:
       MIX_ENV: test
@@ -66,14 +66,14 @@ jobs:
       - run: mix precommit
 
   # frontseat-cli (cli/) is a standalone stdlib-only Python script; its tests
-  # live outside `mix precommit` so Elixir contributors need no Python. 3.9
-  # is the floor (macOS command-line tools ship it).
+  # live outside `mix precommit` so Elixir contributors need no Python. 3.10
+  # is the floor (the oldest version setup-python offers on this runner).
   cli:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     strategy:
       matrix:
-        python: ["3.9", "3.12"]
+        python: ["3.10", "3.12"]
 
     steps:
       - uses: actions/checkout@v4

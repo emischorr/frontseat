@@ -31,7 +31,7 @@ unencrypted. Put a proxy in front, or keep it on a private network.
 | | |
 |---|---|
 | Platforms | `linux/amd64`, `linux/arm64` |
-| Base | Alpine; Elixir 1.20.3 / Erlang 28.5.0.5 in the build stage |
+| Base | Alpine; Elixir 1.20.5 / Erlang 29.1.3 in the build stage |
 | User | Starts as **root**: the entrypoint (`docker-entrypoint.sh`) owns the `DATA_ROOT` roots and grants itself the docker socket's group — the two things that would otherwise need host preparation — then drops to `elixir` (uid/gid 1000) via `su-exec` before starting the release. The app itself never runs as root (and cannot bind ports below 1024); `user: "1000:1000"` skips the entrypoint's setup for hardened deployments |
 | Bundled harness | `@agentclientprotocol/claude-agent-acp` at `/opt/harness` (on `PATH`) for **local** execution. The container-execution harness is not baked in — a runtime directory is staged into the workspace over the docker socket on the first container run per libc flavor (ADR-0007). Codex is bring-your-own, local-only |
 | Docker CLI | `docker-cli` (no daemon) — drives sibling task containers through the mounted socket |

@@ -6,9 +6,10 @@ lists existing ones, from a terminal or from a Claude Code session. It
 cannot start, move, edit or delete tasks; that happens on the board, by a
 human.
 
-It is one self-contained Python 3 file (3.9 or newer, standard library only)
+It is one self-contained Python 3 file (3.10 or newer, standard library only)
 in [`cli/frontseat-cli`](../cli/frontseat-cli). Decision record:
-[ADR-0018](adr/0018-single-file-python-cli.md).
+[ADR-0018](adr/0018-single-file-python-cli.md); the Python floor is
+[ADR-0019](adr/0019-cli-python-3-10-floor.md).
 
 API access is a licensed feature: without a license that includes
 `api_access`, every command fails with exit code 4.
@@ -22,9 +23,10 @@ install -m 755 cli/frontseat-cli ~/.local/bin/frontseat-cli
 frontseat-cli --version
 ```
 
-`python3` must be on the `PATH`; the one that ships with the macOS
-command-line developer tools (3.9) and every mainstream Linux distribution
-works.
+`python3` must be on the `PATH` and be 3.10 or newer; every mainstream Linux
+distribution ships one. The `python3` of the macOS command-line developer
+tools is 3.9, which CI no longer covers (no 3.9 build exists for its
+runners) — install a current Python there, e.g. with Homebrew.
 
 ## Configuration
 
@@ -210,5 +212,5 @@ The tests use only the standard library and run against a stub HTTP server:
 python3 -m unittest discover -s cli/tests
 ```
 
-CI runs them in a separate `cli` job on Python 3.9 and 3.12. They are not
+CI runs them in a separate `cli` job on Python 3.10 and 3.12. They are not
 part of `mix precommit`, so working on the Elixir app needs no Python.

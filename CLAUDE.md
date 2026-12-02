@@ -39,7 +39,7 @@ mix test test/path/file_test.exs:42     # single test by line
 
 mix precommit                 # compile --warnings-as-errors + deps.unlock --unused + format + test
 mix credo                     # not part of precommit — run separately
-python3 -m unittest discover -s cli/tests   # frontseat-cli tests (Python 3.9+, stdlib only; own CI job)
+python3 -m unittest discover -s cli/tests   # frontseat-cli tests (Python 3.10+, stdlib only; own CI job)
 mix ecto.reset                # wipe per-task workspace state + drop + create + migrate + seed; refuses while runs are live (mix front_seat.workspace.clean --force to override)
 ```
 
@@ -58,7 +58,7 @@ are prewarmed into the image at `$MIX_DEPS_PATH` (`/opt/deps`, **not**
 `mix ecto.migrate`. Do **not** open a task by running `mix setup` or
 `mix deps.get` — only after you change `mix.exs` / `mix.lock`.
 
-Toolchain is pinned in `.tool-versions` (Erlang 28.5.0.5, Elixir 1.20.3-otp-28). Secrets for local dev live in `.envrc` (gitignored, direnv).
+Toolchain is pinned in `.tool-versions` (Erlang 29.1.3, Elixir 1.20.5-otp-29). Secrets for local dev live in `.envrc` (gitignored, direnv).
 
 ## Design principles
 

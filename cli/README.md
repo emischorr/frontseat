@@ -2,7 +2,7 @@
 
 A single-file command-line client for the FrontSeat API: file tasks into a
 project's Planning column and list existing ones, from a terminal or a Claude
-Code session. Python 3.9+, standard library only.
+Code session. Python 3.10+, standard library only.
 
 ```bash
 install -m 755 frontseat-cli ~/.local/bin/frontseat-cli   # any directory on your PATH
