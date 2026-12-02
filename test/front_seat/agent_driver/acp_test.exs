@@ -8,6 +8,7 @@ defmodule FrontSeat.AgentDriver.AcpTest do
 
   alias FrontSeat.AgentDriver.Acp
   alias FrontSeat.Executor.LocalSubprocess
+  alias FrontSeat.Workspace
 
   @script Path.expand("../../support/fake_acp_agent.exs", __DIR__)
 
@@ -223,6 +224,9 @@ defmodule FrontSeat.AgentDriver.AcpTest do
     assert Enum.any?(events, &match?({:message_chunk, "about to crash"}, &1))
     assert result.status == :error
     assert result.content =~ "exited with status 3"
+    # stderr is captured per task and quoted, not left on the BEAM's.
+    assert result.content =~ "fake harness: giving up"
+    assert File.read!(Workspace.harness_log(ctx.task.id)) =~ "fake harness: giving up"
   end
 
   # ACP's session/load replays the whole prior conversation as

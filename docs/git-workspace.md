@@ -1,4 +1,4 @@
-# Git plumbing & workspace (last updated: 2026-08-31, background finalization + PR reuse)
+# Git plumbing & workspace (last updated: 2026-12-02, harness stderr logs)
 
 Applies to `:repo`-target tasks of any work type; `:folder`-target
 tasks use a task folder and skip the branch/push flow.
@@ -14,6 +14,9 @@ tasks use a task folder and skip the branch/push flow.
   merges/task-<id>/         disposable worktree a Done merge is staged in
   agent-homes/task-<id>/    harness HOME for container runs — session state
                             that must survive container recreation
+  harness-logs/task-<id>.log  stderr of the task's harness processes
+                            (see agent-drivers.md); removed when the task
+                            is sent back to Planning
   harness/<version>/<flavor>/ staged harness runtime per libc flavor (musl/
                             glibc, matched to the task image by probe): a sh
                             wrapper, the bun runtime, and the adapter's
@@ -46,7 +49,8 @@ tasks use a task folder and skip the branch/push flow.
   of `ecto.drop` so its guard can still query the database) best-effort
   removes labeled task containers *first* — that is the only lever it
   has over processes still writing into the worktrees — then drops
-  `worktrees/`, `tasks/`, `surveys/`, `merges/` and `agent-homes/` and
+  `worktrees/`, `tasks/`, `surveys/`, `merges/`, `agent-homes/` and
+  `harness-logs/` and
   prunes the base clones, so a reset stops leaving orphans behind. It
   refuses to run for two separate reasons: any task with a live or
   pending run (`queued`, `dispatched`, `executing` in the database),

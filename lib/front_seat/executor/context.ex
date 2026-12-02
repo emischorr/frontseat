@@ -13,6 +13,9 @@ defmodule FrontSeat.Executor.Context do
   `executor` is the module whose `spawn/3`/`teardown/2` operate on this
   context. Stamped at provisioning/construction; the default keeps
   hand-built contexts (planning surveys) on the local executor.
+
+  `stderr_path`, when set, is the file `spawn/3` appends the process's
+  stderr to instead of letting it inherit the BEAM's.
   """
 
   @enforce_keys [:type, :path, :task_id]
@@ -26,6 +29,7 @@ defmodule FrontSeat.Executor.Context do
     env: [],
     read_only: false,
     exec_ref: nil,
+    stderr_path: nil,
     executor: FrontSeat.Executor.LocalSubprocess
   ]
 
@@ -39,6 +43,7 @@ defmodule FrontSeat.Executor.Context do
           env: [{String.t(), String.t()}],
           read_only: boolean(),
           exec_ref: term() | nil,
+          stderr_path: String.t() | nil,
           executor: module()
         }
 end

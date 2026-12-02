@@ -30,6 +30,7 @@ defmodule FrontSeat.Executor.Devcontainer do
   alias FrontSeat.Executor.DockerCli
   alias FrontSeat.Executor.HarnessStaging
   alias FrontSeat.Executor.LocalSubprocess
+  alias FrontSeat.Executor.StderrSink
   alias FrontSeat.Executor.WorkspaceMount
   alias FrontSeat.PreviewGateway.Relay
   alias FrontSeat.Projects
@@ -82,7 +83,11 @@ defmodule FrontSeat.Executor.Devcontainer do
           [container_id, binary | args]
 
       # stderr stays unmerged for the same reason as LocalSubprocess:
-      # JSON-RPC frames on stdout must not be corrupted.
+      # JSON-RPC frames on stdout must not be corrupted. The redirect
+      # wraps `docker exec` on the host, so the file never depends on
+      # what the container mounts.
+      {cli_path, exec_args} = StderrSink.wrap(cli_path, exec_args, context.stderr_path)
+
       port =
         Port.open(
           {:spawn_executable, cli_path},

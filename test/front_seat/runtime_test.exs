@@ -571,10 +571,19 @@ defmodule FrontSeat.RuntimeTest do
       %{task: task} = acp_task()
       subscribe(task)
 
-      assert {:ok, _} = Runtime.start_task(admin_scope(), task)
-      assert_receive {:task_event, _id, {:run_failed, detail}}, 15_000
-      assert detail =~ "exited with status 3"
-      await_runner_down(task.id)
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert {:ok, _} = Runtime.start_task(admin_scope(), task)
+          assert_receive {:task_event, _id, {:run_failed, detail}}, 15_000
+          assert detail =~ "exited with status 3"
+          await_runner_down(task.id)
+        end)
+
+      # The operator's log says how the run ended, on one line.
+      assert log =~ "run of task #{task.id}"
+      assert log =~ "ended: error"
+      assert log =~ "exited with status 3"
+      refute log =~ "fake harness: giving up"
 
       task = Tasks.get_task!(task.id)
       assert task.state == :running

@@ -25,6 +25,8 @@ defmodule FrontSeat.Runtime.TaskRunner do
 
   use GenServer, restart: :temporary
 
+  require Logger
+
   alias FrontSeat.AgentDriver
   alias FrontSeat.AgentFeed
   alias FrontSeat.Agents
@@ -469,6 +471,7 @@ defmodule FrontSeat.Runtime.TaskRunner do
     duration_ms = elapsed_ms(state)
     usage = record_usage(state, result, duration_ms)
     maybe_write_llm_artifact(state, result)
+    log_run_end(task.id, state.agent.name, result, duration_ms)
 
     case result.status do
       :ok ->
@@ -729,6 +732,23 @@ defmodule FrontSeat.Runtime.TaskRunner do
       "cost_cents" => (usage && usage[:cost_cents]) || 0,
       "duration_ms" => duration_ms
     }
+  end
+
+  # The one line that tells an operator how a run ended; without it a
+  # harness's own teardown noise is all the log has to go on.
+  defp log_run_end(task_id, agent_name, %{status: :error} = result, duration_ms) do
+    # First line only: the detail may carry a multi-line stderr tail,
+    # which the transcript keeps in full.
+    [reason | _rest] =
+      String.split(Git.redact(result[:content] || "agent reported an error"), "\n", parts: 2)
+
+    Logger.warning(
+      "run of task #{task_id} (#{agent_name}) ended: error after #{duration_ms}ms — #{reason}"
+    )
+  end
+
+  defp log_run_end(task_id, agent_name, %{status: status}, duration_ms) do
+    Logger.info("run of task #{task_id} (#{agent_name}) ended: #{status} after #{duration_ms}ms")
   end
 
   defp now_ms, do: System.monotonic_time(:millisecond)
