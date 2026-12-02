@@ -193,7 +193,8 @@ moved off the LiveView into a supervised worker — the order inside
 then is the state written, the edge's
 worktree policy applied (teardown for `:discard`), and the stage's
 `on_enter/3` fired: `:execute` asks the scheduler to dispatch,
-`:review` fans the reviewers out, `:finalize` records the commit step,
+`:review` fans the reviewers out and starts the branch-sync check,
+`:finalize` records the commit step,
 stores the forge link it produced (`pr_url`/`pr_url_kind`), and prunes
 the execution context if the outcome asked it to, `:plan` and
 `:custom` do nothing.
@@ -208,6 +209,14 @@ advancing, and `Runtime.finalize/1` does the same as its first act
 after registering `{task_id, :finalize}` — so no reviewer is still
 reading a worktree the edge is about to discard or prune (see
 [`reviews.md`](reviews.md)).
+
+Review has one more human action that is not an edge: **Rebase**
+(`FrontSeat.BranchSync.rebase/2`), offered when the Review-entry check
+found the branch behind the remote. It moves neither column nor
+`run_state`; while it runs, `approve/2`, `request_changes/3` and
+`send_back_to_planning/2` refuse with `{:error, :branch_sync_running}`
+— the rebase is rewriting the branch those edges push, hand over, or
+delete. See [`git-workspace.md`](git-workspace.md).
 
 ## Finalize modes
 

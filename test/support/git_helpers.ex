@@ -32,19 +32,19 @@ defmodule FrontSeat.GitHelpers do
   end
 
   @doc """
-  Adds a commit directly on the origin's `main` (via a temp clone) —
-  useful to simulate upstream movement.
+  Adds a commit directly on one of the origin's branches (via a temp
+  clone) — useful to simulate upstream movement. Defaults to `main`.
   """
-  def commit_on_origin!(git_url, filename, content) do
+  def commit_on_origin!(git_url, filename, content, branch \\ "main") do
     root = Application.fetch_env!(:front_seat, :workspace_root)
     tmp = Path.join([root, "test_origins", "tmp-#{System.unique_integer([:positive])}"])
-    {_, 0} = git(["clone", git_url, tmp])
+    {_, 0} = git(["clone", "--branch", branch, git_url, tmp])
     path = Path.join(tmp, filename)
     File.mkdir_p!(Path.dirname(path))
     File.write!(path, content)
     {_, 0} = git(["-C", tmp, "add", "-A"])
     {_, 0} = git(["-C", tmp | @identity] ++ ["commit", "-m", "origin change"])
-    {_, 0} = git(["-C", tmp, "push", "origin", "main"])
+    {_, 0} = git(["-C", tmp, "push", "origin", branch])
     File.rm_rf!(tmp)
     :ok
   end

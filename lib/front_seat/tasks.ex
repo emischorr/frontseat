@@ -55,6 +55,7 @@ defmodule FrontSeat.Tasks do
   alias FrontSeat.Projects
   alias FrontSeat.Repo
   alias FrontSeat.Tasks.Attention
+  alias FrontSeat.Tasks.BranchSync
   alias FrontSeat.Tasks.Task
   alias FrontSeat.Tasks.TaskReviewer
   alias FrontSeat.Tasks.TaskStateTransition
@@ -66,6 +67,7 @@ defmodule FrontSeat.Tasks do
           {:error, :invalid_state}
           | {:error, :finalizing}
           | {:error, :unauthorized}
+          | {:error, :branch_sync_running}
           | {:error, :no_executor}
           | {:error, :executor_ineligible}
           | {:error, :missing_repository}
@@ -841,6 +843,25 @@ defmodule FrontSeat.Tasks do
     |> broadcast_board_change()
   end
 
+  @doc """
+  Records the result of a branch-sync check on the task, or clears it
+  with `nil`. Touches no other column, so it is safe against a task
+  struct that went stale while the check ran.
+  """
+  @spec put_branch_sync(pos_integer(), map() | nil) :: {:ok, Task.t()} | {:error, term()}
+  def put_branch_sync(task_id, attrs) do
+    case get_task(task_id) do
+      nil ->
+        {:error, :not_found}
+
+      %Task{} = task ->
+        task
+        |> Ecto.Changeset.change()
+        |> Ecto.Changeset.put_embed(:branch_sync, branch_sync_changeset(attrs))
+        |> Repo.update()
+    end
+  end
+
   ## Audit trail
 
   @doc """
@@ -1434,6 +1455,15 @@ defmodule FrontSeat.Tasks do
 
   defp window_start(days) do
     DateTime.new!(Date.add(Date.utc_today(), -(days - 1)), ~T[00:00:00], "Etc/UTC")
+  end
+
+  defp branch_sync_changeset(nil), do: nil
+
+  defp branch_sync_changeset(attrs) do
+    BranchSync.changeset(
+      %BranchSync{},
+      Map.put(attrs, :checked_at, DateTime.utc_now(:second))
+    )
   end
 
   defp transition(task, changes, opts) do

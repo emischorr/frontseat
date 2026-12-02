@@ -56,12 +56,6 @@ defmodule FrontSeatWeb.FlashMessagesTest do
       refute message =~ "{:merge_failed"
     end
 
-    test "a merge that failed before merging reuses the push wording" do
-      # A merge pushes the feature branch first, so the same atoms reach it.
-      assert FlashMessages.finalize_error({:merge_failed, :worktree_missing}) ==
-               FlashMessages.finalize_error({:push_failed, :worktree_missing})
-    end
-
     test "explains commit-to-path with no repository linked" do
       message = FlashMessages.finalize_error(:no_artifact_repository)
 

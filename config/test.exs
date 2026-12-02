@@ -52,6 +52,10 @@ config :front_seat, adopt_previews_at_boot: false
 # FrontSeat.Runtime.FinalizeReconciler.run/0.
 config :front_seat, reconcile_finalizing_at_boot: false
 
+# Entering Review starts a background fetch of the task's remote; the
+# branch-sync tests start their checks explicitly instead.
+config :front_seat, branch_sync_on_review: false
+
 # In test we don't send emails, but the email surfaces are exercised — tests
 # that need them hidden flip :mail_enabled themselves.
 config :front_seat, FrontSeat.Mailer, adapter: Swoosh.Adapters.Test
