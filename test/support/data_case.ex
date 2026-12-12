@@ -36,8 +36,54 @@ defmodule FrontSeat.DataCase do
   Sets up the sandbox based on the test tags.
   """
   def setup_sandbox(tags) do
-    pid = Ecto.Adapters.SQL.Sandbox.start_owner!(FrontSeat.Repo, shared: not tags[:async])
+    test_pid = self()
+    shared? = not tags[:async]
+    pid = Ecto.Adapters.SQL.Sandbox.start_owner!(FrontSeat.Repo, shared: shared?)
     on_exit(fn -> Ecto.Adapters.SQL.Sandbox.stop_owner(pid) end)
+    # Registered after stop_owner: on_exit callbacks run in reverse order,
+    # so this settles while the owner (and its connection) is still alive.
+    on_exit(fn -> settle_background_tasks(test_pid, shared?) end)
+  end
+
+  @settle_timeout 2_000
+
+  @doc """
+  Waits (bounded) for the test's fire-and-forget `FrontSeat.TaskSupervisor`
+  children — e.g. a refinement or the post-run `kick_queue` — to finish before
+  the sandbox owner stops, so they don't die mid-query with an
+  "owner exited" error. A shared-mode test owns every child (sync tests run
+  alone); an async test owns those whose `$callers` include it. Anything
+  still running at the deadline is terminated.
+  """
+  @spec settle_background_tasks(pid(), boolean()) :: :ok
+  def settle_background_tasks(test_pid, shared?) do
+    deadline = System.monotonic_time(:millisecond) + @settle_timeout
+
+    FrontSeat.TaskSupervisor
+    |> Task.Supervisor.children()
+    |> Enum.filter(&(shared? or started_by?(&1, test_pid)))
+    |> Enum.map(&{&1, Process.monitor(&1)})
+    |> Enum.each(fn {pid, ref} -> await_or_terminate(pid, ref, deadline) end)
+  end
+
+  defp started_by?(pid, test_pid) do
+    case Process.info(pid, :dictionary) do
+      {:dictionary, dict} -> test_pid in Keyword.get(dict, :"$callers", [])
+      nil -> false
+    end
+  end
+
+  defp await_or_terminate(pid, ref, deadline) do
+    remaining = max(deadline - System.monotonic_time(:millisecond), 0)
+
+    receive do
+      {:DOWN, ^ref, :process, ^pid, _reason} -> :ok
+    after
+      remaining ->
+        Task.Supervisor.terminate_child(FrontSeat.TaskSupervisor, pid)
+        Process.demonitor(ref, [:flush])
+        :ok
+    end
   end
 
   @doc """
