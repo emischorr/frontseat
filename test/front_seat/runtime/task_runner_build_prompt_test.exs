@@ -21,8 +21,8 @@ defmodule FrontSeat.Runtime.TaskRunnerBuildPromptTest do
       prompt = TaskRunner.build_prompt(task)
 
       assert prompt =~ "## Attached images"
-      assert prompt =~ ".frontseat/images/screenshot.png"
-      assert prompt =~ ".frontseat/images/mockup.jpg"
+      assert prompt =~ ".frontseat-task-data/screenshot.png"
+      assert prompt =~ ".frontseat-task-data/mockup.jpg"
     end
 
     test "a rework prompt (next_prompt set) is the feedback verbatim, without the images section" do
