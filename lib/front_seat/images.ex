@@ -164,16 +164,21 @@ defmodule FrontSeat.Images do
   end
 
   @doc """
-  Copies every image attached to a task into `<workspace_path>/.frontseat/images/`,
-  preserving the original filename. Runs on every dispatch
-  (`FrontSeat.Runtime.TaskRunner`), so it is idempotent by construction
-  — the same bytes land at the same path whether the worktree is fresh
-  or being reused. For `:repo` targets, also tries to keep that
-  directory out of `git status` (`.git/info/exclude`, worktree-local —
-  the repo's own tracked `.gitignore` is never touched) — best-effort
-  only: the files the agent actually needs are already on disk by that
-  point, so a failure here only logs a warning rather than failing the
-  dispatch over a cosmetic concern.
+  Copies every image attached to a task into
+  `<workspace_path>/.frontseat-task-data/`, preserving the original
+  filename — a generic, task-scoped drop point (future kinds, e.g.
+  videos or other proof-of-work evidence, land here too) named
+  distinctly from the committable `.frontseat` CLI config file
+  (ADR-0018, `docs/cli.md`) so a repository that already has one — a
+  plain file, not a directory — doesn't collide with it. Runs on every
+  dispatch (`FrontSeat.Runtime.TaskRunner`), so it is idempotent by
+  construction — the same bytes land at the same path whether the
+  worktree is fresh or being reused. For `:repo` targets, also tries
+  to keep that directory out of `git status` (`.git/info/exclude`,
+  worktree-local — the repo's own tracked `.gitignore` is never
+  touched) — best-effort only: the files the agent actually needs are
+  already on disk by that point, so a failure here only logs a
+  warning rather than failing the dispatch over a cosmetic concern.
   """
   @spec stage_into_workspace(pos_integer(), Task.target(), String.t()) :: :ok | {:error, term()}
   def stage_into_workspace(task_id, target, workspace_path) do
@@ -269,7 +274,7 @@ defmodule FrontSeat.Images do
   end
 
   defp stage_one(image, workspace_path) do
-    dest_dir = Path.join([workspace_path, ".frontseat", "images"])
+    dest_dir = Path.join(workspace_path, ".frontseat-task-data")
 
     with {:ok, data} <- ImageStore.impl().get(image.storage_key),
          :ok <- File.mkdir_p(dest_dir) do
@@ -286,7 +291,10 @@ defmodule FrontSeat.Images do
   defp exclude_from_git(workspace_path) do
     result =
       with {:ok, output} <- Git.git(workspace_path, ["rev-parse", "--git-path", "info/exclude"]) do
-        output |> String.trim() |> Path.expand(workspace_path) |> ensure_excluded(".frontseat/")
+        output
+        |> String.trim()
+        |> Path.expand(workspace_path)
+        |> ensure_excluded(".frontseat-task-data/")
       end
 
     case result do
@@ -295,7 +303,7 @@ defmodule FrontSeat.Images do
 
       {:error, reason} ->
         Logger.warning(
-          "could not exclude .frontseat/images from git at #{workspace_path}: " <>
+          "could not exclude .frontseat-task-data from git at #{workspace_path}: " <>
             "#{inspect(reason)} — it may show up in `git status`"
         )
     end

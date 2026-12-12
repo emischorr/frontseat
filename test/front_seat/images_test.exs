@@ -165,7 +165,7 @@ defmodule FrontSeat.ImagesTest do
   end
 
   describe "stage_into_workspace/3" do
-    test "copies attached images into .frontseat/images under a folder target" do
+    test "copies attached images into .frontseat-task-data under a folder target" do
       %{task: task} = runnable_task_fixture(%{target: :folder})
       image_fixture(task, %{filename: "a.png"})
       image_fixture(task, %{filename: "b.png"})
@@ -177,11 +177,30 @@ defmodule FrontSeat.ImagesTest do
 
       assert :ok = Images.stage_into_workspace(task.id, task.target, workspace_path)
 
-      assert File.regular?(Path.join([workspace_path, ".frontseat", "images", "a.png"]))
-      assert File.regular?(Path.join([workspace_path, ".frontseat", "images", "b.png"]))
+      assert File.regular?(Path.join([workspace_path, ".frontseat-task-data", "a.png"]))
+      assert File.regular?(Path.join([workspace_path, ".frontseat-task-data", "b.png"]))
     end
 
-    test "excludes .frontseat/ from git for a repo target, via a worktree" do
+    test "stages images into a worktree that already carries a committable .frontseat CLI config file" do
+      %{task: task} = runnable_task_fixture(%{target: :folder})
+      image_fixture(task, %{filename: "shot.png"})
+
+      workspace_path =
+        Path.join(
+          Application.fetch_env!(:front_seat, :workspace_root),
+          "stage-collision-test-#{task.id}"
+        )
+
+      File.mkdir_p!(workspace_path)
+      File.write!(Path.join(workspace_path, ".frontseat"), ~s({"project": 1}))
+
+      assert :ok = Images.stage_into_workspace(task.id, task.target, workspace_path)
+
+      assert File.regular?(Path.join([workspace_path, ".frontseat-task-data", "shot.png"]))
+      assert File.regular?(Path.join(workspace_path, ".frontseat"))
+    end
+
+    test "excludes .frontseat-task-data/ from git for a repo target, via a worktree" do
       workspace_root = Application.fetch_env!(:front_seat, :workspace_root)
       main_path = Path.join(workspace_root, "repo-test-#{System.unique_integer([:positive])}")
       File.mkdir_p!(main_path)
@@ -212,13 +231,13 @@ defmodule FrontSeat.ImagesTest do
 
       assert :ok = Images.stage_into_workspace(task.id, :repo, worktree_path)
 
-      assert File.regular?(Path.join([worktree_path, ".frontseat", "images", "shot.png"]))
+      assert File.regular?(Path.join([worktree_path, ".frontseat-task-data", "shot.png"]))
 
       {exclude_path, 0} =
         System.cmd("git", ["-C", worktree_path, "rev-parse", "--git-path", "info/exclude"])
 
       exclude_path = exclude_path |> String.trim() |> Path.expand(worktree_path)
-      assert File.read!(exclude_path) =~ ".frontseat/"
+      assert File.read!(exclude_path) =~ ".frontseat-task-data/"
     end
 
     test "does not fail when the images directory can't be excluded from git" do
@@ -236,7 +255,7 @@ defmodule FrontSeat.ImagesTest do
       image_fixture(task, %{filename: "shot.png"})
 
       assert :ok = Images.stage_into_workspace(task.id, :repo, workspace_path)
-      assert File.regular?(Path.join([workspace_path, ".frontseat", "images", "shot.png"]))
+      assert File.regular?(Path.join([workspace_path, ".frontseat-task-data", "shot.png"]))
     end
   end
 end

@@ -244,7 +244,7 @@ defmodule FrontSeat.Runtime.TaskRunner do
         ""
 
       images ->
-        paths = Enum.map_join(images, "\n", &"- .frontseat/images/#{&1.filename}")
+        paths = Enum.map_join(images, "\n", &"- .frontseat-task-data/#{&1.filename}")
         "\n## Attached images\n\n#{paths}\n"
     end
   end
