@@ -5,6 +5,11 @@ defmodule FrontSeatWeb.TaskLive.FindingsComponents do
   note), and reopen. The caller decides whether the row is actionable
   and which phase affordances apply (`note_required?`, `add_to_spec?`);
   the events bubble to `FrontSeatWeb.TaskLive` in both places.
+
+  When the agent suggested options on a finding, addressing it shows
+  them as radio picks above the note input; picking one just fills the
+  note text (via the `.FindingOptionPicker` hook) — the human can still
+  edit it or ignore the options and type their own.
   """
   use FrontSeatWeb, :html
 
@@ -137,6 +142,28 @@ defmodule FrontSeatWeb.TaskLive.FindingsComponents do
           >
             <input type="hidden" name="finding_id" value={@finding.id} />
             <input type="hidden" name="resolution" value={@action.resolution} />
+            <div
+              :if={@finding.options != [] and @action.resolution == :addressed}
+              id={"finding-options-#{@finding.id}"}
+              phx-hook=".FindingOptionPicker"
+              data-note-input-id={"finding-note-#{@finding.id}"}
+              class="flex flex-col gap-1"
+            >
+              <label
+                :for={{option, index} <- Enum.with_index(@finding.options)}
+                for={"finding-option-#{@finding.id}-#{index}"}
+                class="flex cursor-pointer items-start gap-2 text-[13px] text-text2"
+              >
+                <input
+                  type="radio"
+                  name={"finding-option-pick-#{@finding.id}"}
+                  id={"finding-option-#{@finding.id}-#{index}"}
+                  value={option}
+                  class="mt-0.5 size-3.5 shrink-0 border-border text-accent accent-accent focus:ring-accent/40"
+                />
+                <span>{option}</span>
+              </label>
+            </div>
             <input
               type="text"
               name="note"
@@ -225,6 +252,24 @@ defmodule FrontSeatWeb.TaskLive.FindingsComponents do
         </div>
       </div>
     </div>
+    <script :type={Phoenix.LiveView.ColocatedHook} name=".FindingOptionPicker">
+      // Picking an option copies its text into the sibling note input and
+      // fires a native `input` event so the existing phx-change handler
+      // (and the Save button's disabled state) see it — the radio is a
+      // shortcut for typing, never a second source of truth.
+      export default {
+        mounted() {
+          this.el.addEventListener("change", (e) => {
+            if (!e.target.matches('input[type="radio"]')) return
+            const note = document.getElementById(this.el.dataset.noteInputId)
+            if (!note) return
+            note.value = e.target.value
+            note.dispatchEvent(new Event("input", { bubbles: true }))
+            note.focus()
+          })
+        }
+      }
+    </script>
     """
   end
 

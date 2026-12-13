@@ -202,6 +202,54 @@ defmodule FrontSeat.FindingsTest do
       assert low.severity == :low
     end
 
+    test "stores options verbatim, in order, when present", %{
+      task: task,
+      agent: agent,
+      step: step
+    } do
+      content =
+        report([finding_item(%{options: ["Scope to containers", "Also cover LocalSubprocess"]})])
+
+      assert {:ok, %{new: 1}} = Findings.apply_report(task, :planning, step, agent, content)
+
+      [finding] = Findings.list(task.id, :planning)
+      assert finding.options == ["Scope to containers", "Also cover LocalSubprocess"]
+    end
+
+    test "an option longer than 255 chars is stored, not rejected", %{
+      task: task,
+      agent: agent,
+      step: step
+    } do
+      long_option = String.duplicate("x", 400)
+      content = report([finding_item(%{options: [long_option]})])
+
+      assert {:ok, %{new: 1}} = Findings.apply_report(task, :planning, step, agent, content)
+
+      [finding] = Findings.list(task.id, :planning)
+      assert finding.options == [long_option]
+    end
+
+    test "options default to [] when absent, malformed, or blank", %{
+      task: task,
+      agent: agent,
+      step: step
+    } do
+      content =
+        report([
+          finding_item(%{title: "No options key"}),
+          finding_item(%{title: "Options not a list", options: "Scope to containers"}),
+          finding_item(%{title: "Blank entries dropped", options: ["  ", "", "Keep this one"]})
+        ])
+
+      assert {:ok, %{new: 3}} = Findings.apply_report(task, :planning, step, agent, content)
+
+      [no_key, not_list, blanks] = Findings.list(task.id, :planning) |> Enum.sort_by(& &1.id)
+      assert no_key.options == []
+      assert not_list.options == []
+      assert blanks.options == ["Keep this one"]
+    end
+
     test "drops invalid items and defaults unknown severity", %{
       task: task,
       agent: agent,

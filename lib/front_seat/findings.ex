@@ -294,6 +294,7 @@ defmodule FrontSeat.Findings do
         title: item.title,
         body: item.body,
         paths: item.paths,
+        options: item.options,
         observed: :open
       })
     end)

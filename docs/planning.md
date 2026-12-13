@@ -156,6 +156,20 @@ markdown behind a "could not parse findings" hint. An advisory run never
 fails because the model got the tail wrong (reviews degrade the same
 way, per reviewer box — see [`reviews.md`](reviews.md)).
 
+A finding may also carry `options` — concrete choices the agent names
+when the finding is itself a decision ("is evidence capture scoped to
+containers, or does LocalSubprocess need one too?"). It is entirely
+optional: the prompt tells the agent to omit it when there is nothing
+concrete to suggest, and the parser defaults to `[]` on a missing,
+malformed, or all-blank list — a finding with no options behaves
+exactly as before. When present, `FindingsComponents.finding_row/1`
+renders them as radio picks above the note input while addressing; the
+`.FindingOptionPicker` hook copies the chosen option's text into the
+note field on selection (never autosubmits), the human can still edit
+it or type their own, and the note then flows into
+`decisions_block/1`/`review_feedback_block/1` exactly as any other
+typed note would.
+
 The prompt-side half of the convention lives next to the parser:
 `Findings.Report.output_contract/1` emits the shared two-part output
 shape (narrative wording, finding-body wording, severity scale, and
