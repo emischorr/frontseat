@@ -450,6 +450,72 @@ defmodule FrontSeat.ReviewsTest do
     assert LiveRuns.list(task.id) == []
   end
 
+  test "a review cycle's review_ready write cannot resurrect attention after the task left Review" do
+    project = project_fixture()
+    executor = agent_fixture(%{driver: :llm_api, work_type: :content, roles: [:execute]})
+
+    task =
+      task_fixture(project.id, %{work_type: :content, target: :folder, agent_id: executor.id})
+
+    task_id = task.id
+    Phoenix.PubSub.subscribe(FrontSeat.PubSub, "task:#{task.id}")
+
+    stub_llm(fn conn, _body -> reply(conn, "Executor output.") end)
+
+    {:ok, _} = Runtime.start_task(admin_scope(), task)
+    assert_receive {:task_event, ^task_id, {:run_completed, _result}}, 20_000
+    assert Tasks.get_task!(task_id).state == :review
+
+    # A cycle completing on time, while still in Review, raises attention
+    # normally. No reviewers are configured for this task, so cycle 0
+    # (the human-only convention) is the one in play.
+    on_time = Tasks.raise_review_ready(task_id, 0)
+    assert on_time.attention.type == :review_ready
+
+    assert {:ok, _claimed} = Runtime.approve(admin_scope(), Tasks.get_task!(task_id))
+    assert_receive {:task_event, ^task_id, {:finalize_completed, _outcome}}, 5_000
+    assert Tasks.get_task!(task_id).state == :done
+
+    # A straggler's completion — arriving only now, after Approve already
+    # finalized the task — must not resurrect :review_ready on Done.
+    stale = Tasks.raise_review_ready(task_id, 0)
+    assert stale.state == :done
+    assert stale.attention == nil
+  end
+
+  test "a stale cycle's review_ready write cannot land once a newer cycle has completed" do
+    %{task: task} = content_task_with_reviewers(1)
+    task_id = task.id
+    Phoenix.PubSub.subscribe(FrontSeat.PubSub, "task:#{task.id}")
+
+    stub_llm(fn conn, body ->
+      if body["system"] in [nil, ""] do
+        reply(conn, "Executor output.")
+      else
+        reply(conn, ~s({"verdict": "pass"}))
+      end
+    end)
+
+    {:ok, _} = Runtime.start_task(admin_scope(), task)
+    assert await_review_ready(task_id) == 1
+
+    task = Tasks.get_task!(task_id)
+    assert {:ok, _task} = Runtime.request_changes(admin_scope(), task, "Tighten it.")
+    assert await_review_ready(task_id) == 2
+    assert Tasks.get_task!(task_id).attention.type == :review_ready
+
+    # Simulate cycle 1's coordinator finally reaching its tail only now,
+    # long after cycle 2 has already completed and correctly raised
+    # attention: it must not resurrect anything, even though the task is
+    # (genuinely, just under cycle 2) back in Review.
+    {:ok, _} = Tasks.clear_attention(Tasks.get_task!(task_id))
+    stale = Tasks.raise_review_ready(task_id, 1)
+    assert stale.attention == nil
+
+    fresh = Tasks.raise_review_ready(task_id, 2)
+    assert fresh.attention.type == :review_ready
+  end
+
   test "acp reviewers get a read-only context: writes are denied" do
     Application.put_env(:front_seat, :harnesses, %{
       claude_code: ["elixir", @script, "writes_file"]

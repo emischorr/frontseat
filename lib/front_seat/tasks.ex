@@ -844,6 +844,57 @@ defmodule FrontSeat.Tasks do
   end
 
   @doc """
+  Raises `:review_ready` on a task, but only if it is still in Review,
+  under the given review cycle, at the moment the write lands. A review
+  cycle's completion runs concurrently with a human transition out of
+  Review (approve, request changes, send back to planning); checking
+  first and writing after, as `set_attention/5` does, leaves a window for
+  the transition to land in between, stamping a stale `:review_ready`
+  onto a task that has already moved on. The check and the write are one
+  statement here, so there is no window regardless of how the transition
+  and the cycle's completion interleave.
+
+  The cycle check guards a narrower version of the same race: a human
+  can send a task back to Running and a new cycle can re-enter Review
+  before a stale earlier cycle's own completion (one that should have
+  been cancelled) finally runs — at which point `state == :review` is
+  true again, just under the wrong cycle. `reviews` belongs to
+  `FrontSeat.Reviews`, not this context; the raw subquery avoids pulling
+  that schema into `Tasks` (`Reviews` already depends on `Tasks`, not the
+  other way around) while still keeping the whole check-and-write atomic.
+  """
+  @spec raise_review_ready(pos_integer(), non_neg_integer()) :: Task.t()
+  def raise_review_ready(task_id, cycle) do
+    attention =
+      %Attention{}
+      |> Attention.changeset(%{
+        type: :review_ready,
+        source: :advisory,
+        at: DateTime.utc_now(:second)
+      })
+      |> Ecto.Changeset.apply_changes()
+
+    {count, _} =
+      Repo.update_all(
+        from(t in Task,
+          where: t.id == ^task_id and t.state == :review,
+          where:
+            fragment(
+              "? = (SELECT COALESCE(MAX(cycle), 0) FROM reviews WHERE task_id = ?)",
+              ^cycle,
+              t.id
+            )
+        ),
+        set: [attention: attention, updated_at: DateTime.utc_now(:second)]
+      )
+
+    updated = get_task!(task_id)
+    if count == 1, do: broadcast_board_change({:ok, updated})
+
+    updated
+  end
+
+  @doc """
   Records the result of a branch-sync check on the task, or clears it
   with `nil`. Touches no other column, so it is safe against a task
   struct that went stale while the check ran.
