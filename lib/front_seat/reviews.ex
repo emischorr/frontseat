@@ -134,16 +134,13 @@ defmodule FrontSeat.Reviews do
     end)
 
     # A cancelled cycle's task has already left Review under a human
-    # decision — raising :review_ready on the Planning card would lie.
-    refreshed = Tasks.get_task!(task.id)
-
-    updated =
-      if refreshed.state == :review do
-        {:ok, updated} = Tasks.set_attention(refreshed, :review_ready, nil, :advisory)
-        updated
-      else
-        refreshed
-      end
+    # decision — raising :review_ready on the Planning (or Done) card
+    # would lie, and so would raising it on behalf of a stale cycle that
+    # a newer one has already superseded. `raise_review_ready/2` checks
+    # state and cycle, and writes, atomically, so neither this cycle's
+    # own completion nor a transition racing it can land in a window
+    # between a read and a write — there isn't one.
+    updated = Tasks.raise_review_ready(task.id, cycle)
 
     broadcast(updated, {:review_cycle_completed, cycle})
   end
