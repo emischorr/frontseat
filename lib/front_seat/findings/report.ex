@@ -82,6 +82,13 @@ defmodule FrontSeat.Findings.Report do
 
     Severity: #{Keyword.fetch!(opts, :severity)}
 
+    Options: when a finding comes down to a decision with concrete, \
+    nameable choices, list them verbatim in "options" — short strings \
+    the human can pick as-is, in the order you'd recommend considering \
+    them. Omit "options" entirely when there is nothing concrete to \
+    suggest, or when the finding is not a decision at all; one option is \
+    fine when that is genuinely the only choice worth naming.
+
     Do not repeat a prior finding as a new one. #{Keyword.fetch!(opts, :prior)} \
     "prior" may be empty when there are no prior findings.\
     """
@@ -105,7 +112,9 @@ defmodule FrontSeat.Findings.Report do
   @doc """
   Normalizes the payload's `"findings"` list into insertable attrs.
   Items without a non-empty title are dropped; unknown severity
-  defaults to `:medium`; titles are truncated to the schema limit.
+  defaults to `:medium`; titles are truncated to the schema limit;
+  `"options"` is optional and defaults to `[]` when absent, malformed,
+  or empty of usable strings.
   """
   @spec new_findings(map()) :: [map()]
   def new_findings(%{"findings" => items}) when is_list(items) do
@@ -142,7 +151,8 @@ defmodule FrontSeat.Findings.Report do
           "title": "one line, imperative or noun phrase, ≤ 120 chars",
           "severity": "high" | "medium" | "low",
           "body": "markdown; #{body}",
-          "paths": ["lib/foo.ex", "lib/bar.ex:42"]
+          "paths": ["lib/foo.ex", "lib/bar.ex:42"],
+          "options": ["Scope it to X", "Extend it to cover Y as well"]
         }
       ],
       "prior": [
@@ -163,7 +173,8 @@ defmodule FrontSeat.Findings.Report do
             title: String.slice(trimmed, 0, Finding.title_limit()),
             severity: Map.get(@severities, item["severity"], :medium),
             body: if(is_binary(item["body"]), do: item["body"]),
-            paths: normalize_paths(item["paths"])
+            paths: normalize_paths(item["paths"]),
+            options: normalize_options(item["options"])
           }
         ]
     end
@@ -173,6 +184,15 @@ defmodule FrontSeat.Findings.Report do
 
   defp normalize_paths(paths) when is_list(paths), do: Enum.filter(paths, &is_binary/1)
   defp normalize_paths(_paths), do: []
+
+  defp normalize_options(options) when is_list(options) do
+    options
+    |> Enum.filter(&is_binary/1)
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+  end
+
+  defp normalize_options(_options), do: []
 
   defp normalize_prior(%{"id" => id, "status" => status}) do
     with {:ok, id} <- prior_id(id),

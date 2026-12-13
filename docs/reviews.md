@@ -64,7 +64,12 @@ is Running → Review, driven by the `TaskRunner` on a successful result.
   "Show raw report" fallback (forced when parsing failed). Findings
   are addressable/dismissable while the task is in Review; unlike
   planning, an addressed review finding needs **no note** — the note
-  is an optional steer, not a decision. Addressed-and-still-open
+  is an optional steer, not a decision. Like planning findings, a
+  review finding may carry agent-suggested `options` — rendered as
+  radio picks above the note input while addressing (see
+  [`planning.md`](planning.md) for the contract and the
+  `.FindingOptionPicker` hook); picking one just fills the note text,
+  which the human can still edit or ignore. Addressed-and-still-open
   review findings are collected by `Findings.review_feedback_block/1`
   and **prefilled** into the Request-changes textarea when the modal
   opens; the human edits freely and the submitted text becomes

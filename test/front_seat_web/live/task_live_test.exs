@@ -682,6 +682,57 @@ defmodule FrontSeatWeb.TaskLiveTest do
       refute has_element?(view, "#finding-detail-#{finding.id}")
     end
 
+    test "suggested options render as radio picks only while addressing", %{conn: conn} do
+      project = project_fixture()
+      task = task_fixture(project.id)
+
+      finding =
+        finding_fixture(task, %{options: ["Scope to containers", "Also cover LocalSubprocess"]})
+
+      # dismissing never offers options — created upfront so the view's
+      # initial render already has it, avoiding a reload race mid-test
+      other = finding_fixture(task, %{title: "Other", options: ["A", "B"]})
+
+      {:ok, view, _html} = live(conn, task_path(project, task))
+
+      view |> element("#finding-check-#{finding.id}") |> render_click()
+      assert has_element?(view, "#finding-options-#{finding.id}")
+
+      assert has_element?(
+               view,
+               ~s(#finding-options-#{finding.id} input[type="radio"][value="Scope to containers"])
+             )
+
+      assert has_element?(
+               view,
+               ~s(#finding-options-#{finding.id} input[type="radio"][value="Also cover LocalSubprocess"])
+             )
+
+      # picking an option is client-side only (the .FindingOptionPicker hook
+      # copies it into the note field); the human still submits as usual
+      view
+      |> form("#finding-note-form-#{finding.id}", %{note: "Scope to containers"})
+      |> render_submit()
+
+      assert Repo.get!(Finding, finding.id).resolution_note == "Scope to containers"
+
+      # they are a decision for addressing, not a reason to dismiss
+      view |> element("#finding-toggle-#{other.id}") |> render_click()
+      view |> element("#finding-dismiss-#{other.id}") |> render_click()
+      refute has_element?(view, "#finding-options-#{other.id}")
+    end
+
+    test "no options block renders when the finding has none", %{conn: conn} do
+      project = project_fixture()
+      task = task_fixture(project.id)
+      finding = finding_fixture(task)
+
+      {:ok, view, _html} = live(conn, task_path(project, task))
+      view |> element("#finding-check-#{finding.id}") |> render_click()
+
+      refute has_element?(view, "#finding-options-#{finding.id}")
+    end
+
     test "saving with add to spec checked pre-fills the edit form and collapses the row", %{
       conn: conn
     } do
@@ -1187,6 +1238,28 @@ defmodule FrontSeatWeb.TaskLiveTest do
       # the addressed finding is prefilled into the Request-changes modal
       view |> element("#action-request-changes") |> render_click()
       assert view |> element("#feedback-form textarea") |> render() =~ "CTA is passive"
+    end
+
+    test "review findings offer suggested options the same way planning ones do", %{conn: conn} do
+      %{task: task, project: project, reviewer: reviewer} = reviewed_task(conn)
+      review_fixture(task, reviewer)
+
+      finding =
+        finding_fixture(task, %{
+          phase: :review,
+          agent_id: reviewer.id,
+          title: "Evidence capture scope is unclear",
+          options: ["Container-only", "LocalSubprocess too"]
+        })
+
+      {:ok, view, _html} = live(conn, task_path(project, task, "review"))
+
+      view |> element("#finding-check-#{finding.id}") |> render_click()
+
+      assert has_element?(
+               view,
+               ~s(#finding-options-#{finding.id} input[type="radio"][value="Container-only"])
+             )
     end
 
     test "the narrative is collapsed by default when there are findings to review", %{conn: conn} do

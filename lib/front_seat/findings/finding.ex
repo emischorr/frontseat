@@ -39,6 +39,9 @@ defmodule FrontSeat.Findings.Finding do
     field :title, :string
     field :body, :string
     field :paths, {:array, :string}, default: []
+    # Unbounded like `body` (migration column is `text[]`, not `varchar(255)[]`):
+    # options are full decision-phrase strings, not short labels like `paths`.
+    field :options, {:array, :string}, default: []
 
     field :observed, Ecto.Enum,
       values: [:open, :resolved, :not_applicable],
