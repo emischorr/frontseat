@@ -102,6 +102,28 @@ config :front_seat,
   image_thumbnail_max_height_px:
     String.to_integer(System.get_env("IMAGE_THUMBNAIL_MAX_HEIGHT_PX", "150"))
 
+# Root directory for agent-captured proof-of-work evidence
+# (FrontSeat.EvidenceStore.Filesystem). Deliberately its own root, not
+# a subdirectory of image_storage_path above — evidence and
+# human-provided task attachments must stay distinguishable at the
+# storage layer, not just by a DB column, so neither can be mistaken
+# for the other.
+evidence_storage_path =
+  case config_env() do
+    :test -> System.get_env("TEST_EVIDENCE_STORAGE_PATH", Path.expand("tmp/test_evidence"))
+    _dev_or_prod -> System.get_env("EVIDENCE_STORAGE_PATH", Path.expand("workspace/evidence"))
+  end
+
+config :front_seat,
+  evidence_storage_path: evidence_storage_path,
+  # Kept below GitHub's free-tier attachment limit for videos (~10MB):
+  # evidence captured here must still be attachable to a PR once
+  # iteration 3 lands (ADR-0020).
+  evidence_max_bytes: String.to_integer(System.get_env("EVIDENCE_MAX_BYTES", "9000000")),
+  evidence_max_video_duration_s:
+    String.to_integer(System.get_env("EVIDENCE_MAX_VIDEO_DURATION_S", "60")),
+  evidence_orphan_ttl_hours: String.to_integer(System.get_env("EVIDENCE_ORPHAN_TTL_HOURS", "6"))
+
 # Container executor (ADR-0003/0004/0005). How sibling task containers see
 # the workspace: a named volume when WORKSPACE_VOLUME is set (the deployed
 # stack), a HOST_DATA_ROOT bind as the escape hatch, else a bind of

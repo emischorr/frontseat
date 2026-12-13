@@ -172,3 +172,75 @@ functions the LiveViews use (`Projects.list_projects/1`,
 passing the token's `Scope`. The scope carries the token's id and name
 (`Scope.api_token`) so the context can record provenance; it never changes
 what the caller may do.
+
+## Run-scoped evidence callback (`/api/v1/runs/*`, ADR-0020)
+
+**This is a different authentication scheme from everything above.** These
+two endpoints let a task's own agent process report proof-of-work evidence
+mid-run; none of the `:api_access` licensing, personal access tokens, or
+`Scope`/`Policy` rules on this page apply to them.
+
+- **Not a personal access token.** The credential is a stateless,
+  self-verifying `Phoenix.Token` (prefixed `fs_run_`), minted by
+  `FrontSeat.Runtime.TaskRunner` at dispatch and injected into the task's
+  container exec environment as `FRONTSEAT_TOKEN`, alongside `FRONTSEAT_URL`
+  pointing back at this instance. A human never creates or sees one.
+- **Not `:api_access`-gated.** These routes are refused instead on their own
+  terms: the task must be executing in a container under a license that
+  includes `:container_execution_env` (`FrontSeat.Evidence.capturable?/2`,
+  re-checked on every request).
+- **Bound to the run that minted it, not just the task.** The token also
+  names a `run_id` (`task.evidence_run_id`, regenerated at every dispatch);
+  a request is refused unless that id still matches **and**
+  `run_state == :executing`. A token survives neither the run ending nor a
+  later run of the same task starting — not only its own 24h `max_age`.
+- **No `task_id` path or body parameter.** The token itself names the task;
+  there is nothing for a caller to mismatch or spoof.
+- Any failure — missing/malformed/expired token, a task that is no longer
+  executing the run the token names, or one that is not (or no longer)
+  capturable — is the same `401 unauthorized`.
+
+| Status | `code` | When |
+|---|---|---|
+| 401 | `unauthorized` | missing, malformed or expired run token; the run it names has ended or been superseded; task not capturable |
+| 403 | `container_execution_required` | defense in depth: the task stopped being capturable between `FrontSeatWeb.RunAuth`'s check and the context call (e.g. a license lapsing mid-request) |
+| 422 | `validation_failed` | invalid file type/size/duration, invalid status, missing/invalid reason |
+
+### `POST /api/v1/runs/evidence`
+
+Multipart upload: `file` (required — `.webm`, `.png`, `.jpg`/`.jpeg`, under
+`EVIDENCE_MAX_BYTES` and, for `.webm`, under `EVIDENCE_MAX_VIDEO_DURATION_S`),
+plus optional `caption` and `criterion` fields.
+
+```bash
+curl -X POST -H "Authorization: Bearer $FRONTSEAT_TOKEN" \
+  -F "file=@screenshot.png" -F "caption=Login form validates" \
+  "$FRONTSEAT_URL/api/v1/runs/evidence"
+# 201 {"data": {"id": 7, "filename": "screenshot.png"}}
+```
+
+### `PUT /api/v1/runs/proof_status`
+
+```bash
+curl -X PUT -H "Authorization: Bearer $FRONTSEAT_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"status": "provided", "reason": "all 3 criteria shown above"}' \
+  "$FRONTSEAT_URL/api/v1/runs/proof_status"
+# {"data": {"proof_status": "provided", "proof_reason": "all 3 criteria shown above"}}
+```
+
+`status` is one of `provided`, `partial`, `not_applicable`; `reason` is
+required either way — a single line, under 280 characters.
+
+**Client:** [`frontseat-cli evidence add` / `evidence set-status`](cli.md)
+wrap these; they need no configuration beyond what's already injected.
+
+### Implementation map
+
+| Piece | Module |
+|---|---|
+| Run token (mint/verify) | `FrontSeat.Evidence.RunToken` |
+| Callback address (container → app) | `FrontSeat.Evidence.CallbackAddress`, `FrontSeat.Executor.BridgeGateway` |
+| Pipeline plug | `FrontSeatWeb.RunAuth` |
+| Controllers | `FrontSeatWeb.Api.EvidenceController`, `ProofStatusController`, `EvidenceFallbackController` |
+| Context | `FrontSeat.Evidence` |

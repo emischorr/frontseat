@@ -59,12 +59,20 @@ class StubServer:
 
             def _handle(self):
                 length = int(self.headers.get("Content-Length") or 0)
-                body = self.rfile.read(length).decode("utf-8") if length else None
+                raw_body = self.rfile.read(length) if length else b""
+                # Only JSON/urlencoded bodies decode cleanly as UTF-8; a
+                # multipart evidence upload carries raw PNG/WebM bytes, so
+                # `body` stays None for those and tests read `raw_body` instead.
+                try:
+                    body = raw_body.decode("utf-8") if raw_body else None
+                except UnicodeDecodeError:
+                    body = None
                 stub.requests.append({
                     "method": self.command,
                     "path": self.path,
                     "headers": dict(self.headers),
                     "body": body,
+                    "raw_body": raw_body,
                 })
                 if stub.delay:
                     time.sleep(stub.delay)
@@ -85,6 +93,7 @@ class StubServer:
 
             do_GET = _handle
             do_POST = _handle
+            do_PUT = _handle
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = "http://127.0.0.1:%d" % self.server.server_address[1]
@@ -339,6 +348,92 @@ class CommandTest(CliTestCase):
         code, out, _err = self.run_cli("task", "create", "--title", "T", "--json")
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(out)["data"]["url"], TASK["url"])
+
+
+class EvidenceTest(CliTestCase):
+    def setUp(self):
+        super().setUp()
+        self.png_path = os.path.join(self.tmp.name, "shot.png")
+        with open(self.png_path, "wb") as handle:
+            handle.write(b"\x89PNG\r\n\x1a\n" + b"\x00" * 32)
+
+    def test_evidence_add_sends_multipart_and_prints_id(self):
+        self.stub.route("POST", "/api/v1/runs/evidence", 201,
+                        {"data": {"id": 7, "filename": "shot.png"}})
+        code, out, err = self.run_cli("evidence", "add", "--file", self.png_path,
+                                      "--caption", "Login works")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out, "Added evidence #7: shot.png\n")
+
+        request = self.stub.requests[-1]
+        self.assertEqual(request["path"], "/api/v1/runs/evidence")
+        content_type = request["headers"]["Content-Type"]
+        self.assertTrue(content_type.startswith("multipart/form-data; boundary="))
+        boundary = content_type.split("boundary=")[1]
+        body = request["raw_body"]
+        self.assertIn(("--" + boundary).encode("ascii"), body)
+        self.assertIn(b'name="file"; filename="shot.png"', body)
+        self.assertIn(b"Content-Type: image/png", body)
+        self.assertIn(b'name="caption"', body)
+        self.assertIn(b"Login works", body)
+
+    def test_evidence_add_json(self):
+        self.stub.route("POST", "/api/v1/runs/evidence", 201,
+                        {"data": {"id": 7, "filename": "shot.png"}})
+        code, out, _err = self.run_cli("evidence", "add", "--file", self.png_path, "--json")
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out)["data"]["id"], 7)
+
+    def test_evidence_add_rejects_unsupported_extension_locally(self):
+        path = os.path.join(self.tmp.name, "notes.txt")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("hi")
+        code, _out, err = self.run_cli("evidence", "add", "--file", path)
+        self.assertEqual(code, cli.EXIT_CONFIG)
+        self.assertIn("Unsupported evidence file type", err)
+        self.assertEqual(self.stub.requests, [])
+
+    def test_evidence_add_rejects_oversized_file_locally(self):
+        path = os.path.join(self.tmp.name, "big.png")
+        with open(path, "wb") as handle:
+            handle.seek(cli.EVIDENCE_MAX_BYTES_DEFAULT)
+            handle.write(b"\x00")
+        code, _out, err = self.run_cli("evidence", "add", "--file", path)
+        self.assertEqual(code, cli.EXIT_CONFIG)
+        self.assertIn("over the", err)
+        self.assertEqual(self.stub.requests, [])
+
+    def test_evidence_add_surfaces_container_execution_required(self):
+        self.stub.route("POST", "/api/v1/runs/evidence", 403,
+                        {"error": {"code": "container_execution_required",
+                                   "message": "Evidence capture requires a container."}})
+        code, _out, err = self.run_cli("evidence", "add", "--file", self.png_path)
+        self.assertEqual(code, cli.EXIT_API)
+        self.assertIn("container-executed task's run", err)
+
+    def test_evidence_set_status_sends_json_put(self):
+        self.stub.route("PUT", "/api/v1/runs/proof_status", 200,
+                        {"data": {"proof_status": "provided", "proof_reason": "shown"}})
+        code, out, err = self.run_cli("evidence", "set-status", "--status", "provided",
+                                      "--reason", "shown")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out, "Proof status: provided (shown)\n")
+        request = self.stub.requests[-1]
+        self.assertEqual(request["method"], "PUT")
+        self.assertEqual(json.loads(request["body"]), {"status": "provided", "reason": "shown"})
+
+    def test_evidence_set_status_rejects_invalid_choice_locally(self):
+        code, _out, err = self.run_cli("evidence", "set-status", "--status", "bogus",
+                                      "--reason", "x")
+        self.assertEqual(code, cli.EXIT_CONFIG)
+        self.assertEqual(self.stub.requests, [])
+
+    def test_evidence_commands_never_need_a_project(self):
+        self.stub.route("PUT", "/api/v1/runs/proof_status", 200,
+                        {"data": {"proof_status": "not_applicable", "proof_reason": "backend only"}})
+        code, _out, err = self.run_cli("evidence", "set-status", "--status", "not_applicable",
+                                      "--reason", "backend only")
+        self.assertEqual(code, 0, err)
 
 
 class HeadersTest(CliTestCase):

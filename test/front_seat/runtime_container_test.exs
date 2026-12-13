@@ -9,6 +9,7 @@ defmodule FrontSeat.RuntimeContainerTest do
   import FrontSeat.TasksFixtures
 
   alias FrontSeat.Executor
+  alias FrontSeat.Executor.BridgeGateway
   alias FrontSeat.Executor.Devcontainer
   alias FrontSeat.Executor.LocalSubprocess
   alias FrontSeat.Runtime
@@ -40,6 +41,12 @@ defmodule FrontSeat.RuntimeContainerTest do
       System.delete_env("FAKE_DEVCONTAINER_LOG")
       File.rm(log)
       File.rm(devcontainer_log)
+      # A container-executed dispatch mints an evidence run token and
+      # resolves the callback address (ADR-0020), which shells the same
+      # fake docker_cli this test just restored above and caches its
+      # answer — reset it so a later preview test's own fake docker
+      # scenario isn't served this one's stale bridge gateway.
+      BridgeGateway.reset_cache()
     end)
 
     %{log: log, devcontainer_log: devcontainer_log}

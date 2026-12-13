@@ -22,6 +22,7 @@ defmodule FrontSeat.Runtime.StageEffects do
   require Logger
 
   alias FrontSeat.BranchSync
+  alias FrontSeat.Evidence
   alias FrontSeat.Executor
   alias FrontSeat.Executor.Context
   alias FrontSeat.Preview
@@ -94,11 +95,19 @@ defmodule FrontSeat.Runtime.StageEffects do
   An error means files survived the teardown. The transition that asked
   for it has already committed, so it is audited here — log plus task
   step — and reported for the caller to surface, never to roll back.
+
+  Also clears this run's evidence (ADR-0020) — a discarded context has
+  no run left for it to belong to.
   """
   @spec discard_context(Task.t()) :: :ok | {:error, term()}
-  def discard_context(%Task{target: :repo, repository_id: nil}), do: :ok
+  def discard_context(%Task{} = task) do
+    Evidence.clear_task_evidence(task)
+    do_discard_context(task)
+  end
 
-  def discard_context(%Task{worktree_path: nil, target: :repo} = task) do
+  defp do_discard_context(%Task{target: :repo, repository_id: nil}), do: :ok
+
+  defp do_discard_context(%Task{worktree_path: nil, target: :repo} = task) do
     stop_sessions(task.id)
     # No worktree was ever provisioned, but ephemeral resources (a
     # container) may still exist under the task's identity.
@@ -107,7 +116,7 @@ defmodule FrontSeat.Runtime.StageEffects do
     :ok
   end
 
-  def discard_context(%Task{} = task) do
+  defp do_discard_context(%Task{} = task) do
     stop_sessions(task.id)
     context = rebuilt_context(task)
 
@@ -122,11 +131,20 @@ defmodule FrontSeat.Runtime.StageEffects do
   while keeping everything durable: worktree, branch, agent home. A
   no-op under `LocalSubprocess`, whose contexts hold nothing ephemeral.
   Two callers: cancel, and the finalize outcomes that keep the context.
+
+  Also clears this run's evidence (ADR-0020) — cancelling or finalizing
+  ends the run that produced it, and only the latest run's evidence is
+  ever valid.
   """
   @spec release_context(Task.t()) :: :ok
-  def release_context(%Task{target: :repo, repository_id: nil}), do: :ok
-
   def release_context(%Task{} = task) do
+    Evidence.clear_task_evidence(task)
+    do_release_context(task)
+  end
+
+  defp do_release_context(%Task{target: :repo, repository_id: nil}), do: :ok
+
+  defp do_release_context(%Task{} = task) do
     stop_sessions(task.id)
 
     context =

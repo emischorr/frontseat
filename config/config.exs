@@ -43,9 +43,13 @@ config :front_seat, FrontSeatWeb.Endpoint,
 config :front_seat, Oban,
   engine: Oban.Engines.Basic,
   repo: FrontSeat.Repo,
-  queues: [rollups: 1, dispatch: 5, images: 3],
+  queues: [rollups: 1, dispatch: 5, images: 3, evidence: 1],
   plugins: [
-    {Oban.Plugins.Cron, crontab: [{"0 2 * * *", FrontSeat.Costs.RollupWorker}]}
+    {Oban.Plugins.Cron,
+     crontab: [
+       {"0 2 * * *", FrontSeat.Costs.RollupWorker},
+       {"0 * * * *", FrontSeat.Evidence.CleanupWorker}
+     ]}
   ]
 
 # Launch commands for ACP harnesses, resolved against the PATH of the
