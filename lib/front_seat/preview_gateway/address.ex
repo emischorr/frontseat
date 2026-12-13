@@ -12,15 +12,16 @@ defmodule FrontSeat.PreviewGateway.Address do
   port). `PREVIEW_PUBLISH_IP` / `PREVIEW_UPSTREAM_HOST` override the
   detection for exotic setups.
 
-  Detection shells the docker CLI once and caches the outcome — success
-  or fallback — in `:persistent_term`.
+  The bare detection (loopback vs. the docker bridge gateway) is
+  `FrontSeat.Executor.BridgeGateway`, shared with
+  `FrontSeat.Evidence.CallbackAddress`, which needs the same address
+  for the opposite direction. This module caches the *resolved config
+  value* (after the `PREVIEW_PUBLISH_IP`/`PREVIEW_UPSTREAM_HOST`
+  override check) separately from `BridgeGateway`'s own cache of the
+  bare detection.
   """
 
-  require Logger
-
-  alias FrontSeat.Executor.DockerCli
-
-  @cache_key {__MODULE__, :auto_host}
+  alias FrontSeat.Executor.BridgeGateway
 
   @doc """
   The host interface the relay publishes the preview port on.
@@ -38,60 +39,12 @@ defmodule FrontSeat.PreviewGateway.Address do
   Clears the cached auto-detected address (tests).
   """
   @spec reset_cache() :: :ok
-  def reset_cache do
-    :persistent_term.erase(@cache_key)
-    :ok
-  end
+  def reset_cache, do: BridgeGateway.reset_cache()
 
   defp resolve(key) do
     case Application.get_env(:front_seat, key) do
-      nil -> auto_host()
+      nil -> BridgeGateway.host()
       configured -> configured
-    end
-  end
-
-  defp auto_host do
-    case :persistent_term.get(@cache_key, :unset) do
-      :unset ->
-        host = detect()
-        :persistent_term.put(@cache_key, host)
-        host
-
-      host ->
-        host
-    end
-  end
-
-  defp detect do
-    if containerized?(), do: bridge_gateway(), else: "127.0.0.1"
-  end
-
-  # Asked from the daemon itself so custom bridge subnets resolve too.
-  # A failed detection falls back to loopback — previews won't work, but
-  # the warning names the fix instead of a silent dead address.
-  defp bridge_gateway do
-    format = "{{(index .IPAM.Config 0).Gateway}}"
-
-    with {:ok, output} <- DockerCli.run(["network", "inspect", "bridge", "-f", format]),
-         gateway = String.trim(output),
-         {:ok, _parsed} <- :inet.parse_address(String.to_charlist(gateway)) do
-      gateway
-    else
-      failure ->
-        Logger.warning(
-          "could not auto-detect the docker bridge gateway (#{inspect(failure)}) — " <>
-            "container-task previews will fail; set PREVIEW_PUBLISH_IP and " <>
-            "PREVIEW_UPSTREAM_HOST, see docs/deployment.md"
-        )
-
-        "127.0.0.1"
-    end
-  end
-
-  defp containerized? do
-    case Application.get_env(:front_seat, :containerized?) do
-      nil -> File.exists?("/.dockerenv")
-      containerized -> containerized
     end
   end
 end

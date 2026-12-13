@@ -3,6 +3,7 @@ defmodule FrontSeatWeb.Router do
 
   import FrontSeatWeb.ApiAuth
   import FrontSeatWeb.Authorization
+  import FrontSeatWeb.RunAuth
   import FrontSeatWeb.SetupGate
   import FrontSeatWeb.UserAuth
 
@@ -24,6 +25,14 @@ defmodule FrontSeatWeb.Router do
     plug :require_api_setup
     plug :require_api_license
     plug :authenticate_api_token
+  end
+
+  # The per-run evidence credential (ADR-0020): a task's own CLI calls
+  # back in with this, never a human. Not `:api_access`-licensed and
+  # not session/PAT-authenticated — see `FrontSeatWeb.RunAuth`.
+  pipeline :run do
+    plug :accepts, ["json"]
+    plug :authenticate_run_token
   end
 
   # The instance is unusable until the first-run wizard has been completed.
@@ -237,6 +246,16 @@ defmodule FrontSeatWeb.Router do
     get "/projects", ProjectController, :index
     get "/projects/:project_id/tasks", TaskController, :index
     post "/projects/:project_id/tasks", TaskController, :create
+  end
+
+  ## Run-scoped evidence callback (ADR-0020) — not the `:api` pipeline
+  ## above: a per-run credential, not a human PAT; see FrontSeatWeb.RunAuth.
+  ## No task_id path param — the token itself names the task.
+  scope "/api/v1/runs", FrontSeatWeb.Api do
+    pipe_through :run
+
+    post "/evidence", EvidenceController, :create
+    put "/proof_status", ProofStatusController, :update
   end
 
   # Enable LiveDashboard and Swoosh mailbox preview in development

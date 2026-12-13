@@ -78,6 +78,18 @@ Operator-facing files (`deployment/*`) stay minimal: one-line comments with doc
 pointers, no architecture explanations — first-time operators haven't read the
 architecture and shouldn't need to. Technical depth belongs in `docs/`.
 
+**Proof of work evidence (ADR-0020).** Agent-captured evidence (screenshots, short
+WebM clips) lives under `evidence_storage_path`, a root entirely separate from the git
+worktree and from `image_storage_path` (human-uploaded task files) — it is never
+staged into the workspace and can never be committed. Only the latest execute run's
+evidence is ever valid; `FrontSeat.Evidence.clear_task_evidence/1` is the one reset
+point, called at every dispatch and at every teardown path. Capture is scoped to
+container-executed tasks only (`task.target == :repo and task.execution_env ==
+:container`) and gated the same way as `:container_execution_env` elsewhere. The
+agent's own CLI calls back into `/api/v1/runs/*` with a stateless per-run token
+(`FrontSeat.Evidence.RunToken`), never a human personal access token — that pipeline
+(`FrontSeatWeb.RunAuth`) is deliberately separate from `FrontSeatWeb.ApiAuth`.
+
 **API controllers are thin.** An `/api` controller parses the request and calls the same context function a LiveView would, passing the token's `Scope`; authorization stays in `Policy.authorize` at the context boundary, and a refusal on a project-keyed resource answers 404, never 403. If an endpoint needs a read the LiveViews get unscoped behind a router gate, add a scoped context function rather than checking in the controller (`Tasks.list_tasks/3`, `Projects.fetch_project/2`).
 
 **LiveViews do not own work.** A LiveView initiates side-effecting work through a

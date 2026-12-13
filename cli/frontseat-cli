@@ -37,6 +37,20 @@ PROJECT_FILE = ".frontseat"
 TOKEN_PREFIX = "fs_pat_"
 STATES = ("planning", "running", "review", "done")
 WORK_TYPES = ("code", "design", "content", "file")
+PROOF_STATUSES = ("provided", "partial", "not_applicable")
+# Mirrors FrontSeat.Evidence's own allowlist (lib/front_seat/evidence.ex).
+EVIDENCE_EXTENSIONS = {
+    ".webm": "video/webm",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+}
+# The server's default (EVIDENCE_MAX_BYTES) -- checked client-side only to
+# fail fast; the server's own check is what actually wins if an operator
+# raised the limit past this. Kept below GitHub's free-tier attachment
+# limit for videos (~10MB): evidence must still be attachable to a PR
+# once a later iteration wires that up.
+EVIDENCE_MAX_BYTES_DEFAULT = 9_000_000
 HEADER_TOKEN_RE = re.compile(r"^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
 RESERVED_HEADERS = frozenset(
     ("authorization", "accept", "content-type", "content-length", "user-agent", "host")
@@ -365,8 +379,25 @@ class Api:
         )
 
     def request(self, method, path, payload=None, context=None):
-        """Sends one request — never retried — and returns the 2xx Response."""
-        data = None
+        """Sends one JSON request — never retried — and returns the 2xx Response."""
+        data, headers = None, {}
+        if payload is not None:
+            data = json.dumps(payload).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+        return self._send(method, path, data, headers, context)
+
+    def request_multipart(self, method, path, fields, files, context=None):
+        """Sends one multipart/form-data request (a file upload) — never retried.
+
+        `fields` is a dict of form field name -> string value (None values are
+        omitted). `files` is a list of (field_name, filename, content_type, data)
+        tuples. The stdlib has no multipart encoder, so this builds the body by hand.
+        """
+        boundary, data = _encode_multipart(fields, files)
+        headers = {"Content-Type": "multipart/form-data; boundary=" + boundary}
+        return self._send(method, path, data, headers, context)
+
+    def _send(self, method, path, data, extra_headers, context):
         # Extra headers go in first so the CLI's own Authorization/Accept/
         # User-Agent always win, even if one slipped past validation.
         headers = dict(self.extra_headers)
@@ -375,9 +406,7 @@ class Api:
             "Accept": "application/json",
             "User-Agent": "frontseat-cli/" + VERSION,
         })
-        if payload is not None:
-            data = json.dumps(payload).encode("utf-8")
-            headers["Content-Type"] = "application/json"
+        headers.update(extra_headers)
 
         target = self.url + path
         request = urllib.request.Request(target, data=data, headers=headers, method=method)
@@ -464,6 +493,12 @@ class Api:
             return CliError(EXIT_LICENSE, message,
                             "Ask your FrontSeat administrator about a license with API access.",
                             details)
+        if code == "container_execution_required":
+            return CliError(EXIT_API, message,
+                            "`evidence`/proof-status commands only work from inside a "
+                            "container-executed task's run. Nothing to configure if that's "
+                            "already the case -- check the task's execution environment and "
+                            "the instance's license.", details)
         if status == 404:
             project = context.get("project")
             hint = None
@@ -480,6 +515,39 @@ class Api:
         return CliError(EXIT_API, "%s (HTTP %s)" % (message, status),
                         "Try again later; if it persists, check the FrontSeat server logs.",
                         details)
+
+
+def _encode_multipart(fields, files):
+    """Builds a multipart/form-data body by hand (the stdlib has no encoder).
+
+    `fields` is a dict of field name -> string value; `None` values are
+    omitted. `files` is a list of (field_name, filename, content_type, data)
+    tuples. Returns (boundary, body_bytes).
+    """
+    boundary = "----frontseat-" + os.urandom(16).hex()
+    parts = []
+
+    for name, value in (fields or {}).items():
+        if value is None:
+            continue
+        parts.append(b"--" + boundary.encode("ascii"))
+        parts.append(('Content-Disposition: form-data; name="%s"' % name).encode("utf-8"))
+        parts.append(b"")
+        parts.append(str(value).encode("utf-8"))
+
+    for field_name, filename, content_type, data in files or []:
+        parts.append(b"--" + boundary.encode("ascii"))
+        parts.append(
+            ('Content-Disposition: form-data; name="%s"; filename="%s"' % (field_name, filename))
+            .encode("utf-8")
+        )
+        parts.append(("Content-Type: " + content_type).encode("ascii"))
+        parts.append(b"")
+        parts.append(data)
+
+    parts.append(b"--" + boundary.encode("ascii") + b"--")
+    parts.append(b"")
+    return boundary, b"\r\n".join(parts)
 
 
 def describe_reason(reason):
@@ -598,6 +666,62 @@ def cmd_task_create(args, config, out, stdin):
     return EXIT_OK
 
 
+def cmd_evidence_add(args, config, out, _stdin):
+    path = args.file
+    extension = os.path.splitext(path)[1].lower()
+    if extension not in EVIDENCE_EXTENSIONS:
+        raise CliError(
+            EXIT_CONFIG, "Unsupported evidence file type: %s" % (extension or path),
+            "Evidence must be .webm, .png, .jpg or .jpeg.",
+        )
+
+    try:
+        size = os.path.getsize(path)
+    except OSError as error:
+        raise CliError(EXIT_CONFIG, "Cannot read %s: %s" % (path, error))
+
+    if size > EVIDENCE_MAX_BYTES_DEFAULT:
+        raise CliError(
+            EXIT_CONFIG,
+            "%s is %d bytes, over the %d byte limit." % (path, size, EVIDENCE_MAX_BYTES_DEFAULT),
+            "This is the server's default limit (EVIDENCE_MAX_BYTES) -- it is the final word "
+            "even if an operator has configured a different one.",
+        )
+
+    try:
+        with open(path, "rb") as handle:
+            data = handle.read()
+    except OSError as error:
+        raise CliError(EXIT_CONFIG, "Cannot read %s: %s" % (path, error))
+
+    api = connect(config)
+    fields = {"caption": args.caption, "criterion": args.criterion}
+    files = [("file", os.path.basename(path), EVIDENCE_EXTENSIONS[extension], data)]
+    response = api.request_multipart("POST", "/api/v1/runs/evidence", fields, files)
+
+    if args.json:
+        out(response.body)
+        return EXIT_OK
+
+    attachment = response.json()["data"]
+    out("Added evidence #%s: %s" % (attachment["id"], attachment["filename"]))
+    return EXIT_OK
+
+
+def cmd_evidence_set_status(args, config, out, _stdin):
+    api = connect(config)
+    payload = {"status": args.status, "reason": args.reason}
+    response = api.request("PUT", "/api/v1/runs/proof_status", payload)
+
+    if args.json:
+        out(response.body)
+        return EXIT_OK
+
+    data = response.json()["data"]
+    out("Proof status: %s (%s)" % (data["proof_status"], data["proof_reason"]))
+    return EXIT_OK
+
+
 def read_description(args, stdin):
     if args.description is not None and args.description_file is not None:
         raise CliError(EXIT_CONFIG, "Use either --description or --description-file, not both.")
@@ -697,6 +821,39 @@ def build_parser():
                                   "(Markdown is kept exactly as written)")
     task_create.add_argument("--work-type", choices=WORK_TYPES,
                              help="kind of work (default: code)")
+
+    evidence = commands.add_parser(
+        "evidence", help="report proof-of-work evidence for the current run",
+        description="Report proof-of-work evidence for the task currently executing in this\n"
+                    "container. Only works from inside a container-executed run --\n"
+                    "FRONTSEAT_URL/FRONTSEAT_TOKEN are injected automatically, nothing to configure.",
+    )
+    evidence_commands = evidence.add_subparsers(dest="subcommand", metavar="SUBCOMMAND")
+    evidence_commands.required = True
+
+    evidence_add = leaf(
+        evidence_commands, "add", "attach a screenshot or short video as evidence",
+        "Attach one screenshot or short video (.webm, .png, .jpg, .jpeg) as proof-of-work\n"
+        "evidence for this run, shown in the Review tab. Best-effort: nothing here blocks\n"
+        "the run on a failure.",
+        'frontseat-cli evidence add --file screenshot.png --caption "Login form validates"',
+        cmd_evidence_add,
+    )
+    evidence_add.add_argument("--file", required=True, metavar="PATH", help="the evidence file")
+    evidence_add.add_argument("--caption", help="a short caption shown next to the evidence")
+    evidence_add.add_argument("--criterion", help="the acceptance criterion this evidence demonstrates")
+
+    evidence_set_status = leaf(
+        evidence_commands, "set-status", "record this run's proof-of-work status",
+        "Record the proof-of-work status this run ends with: 'provided' (the evidence\n"
+        "above demonstrates the change), 'partial' (some but not all of it could be shown),\n"
+        "or 'not_applicable' (nothing user-visible to show) -- --reason is required either way.",
+        'frontseat-cli evidence set-status --status provided --reason "all 3 criteria shown"',
+        cmd_evidence_set_status,
+    )
+    evidence_set_status.add_argument("--status", required=True, choices=PROOF_STATUSES)
+    evidence_set_status.add_argument("--reason", required=True, help="one-line reason")
+
     return root
 
 

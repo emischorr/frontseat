@@ -66,9 +66,21 @@ defmodule FrontSeatWeb.Endpoint do
 
   # Plug.Parsers behind a wrapper: /preview/* bodies must reach the
   # reverse proxy unread so they can be forwarded byte-for-byte.
+  #
+  # `length` is raised above Plug's 8MB default so a multipart evidence
+  # upload (`POST /api/v1/runs/evidence`, up to `evidence_max_bytes`,
+  # default 9MB — kept under GitHub's ~10MB free-tier video attachment
+  # limit, ADR-0020) isn't rejected before `FrontSeat.Evidence.add_evidence/4`
+  # ever runs its own size check. 12MB gives multipart boundary/header
+  # overhead comfortable headroom without reopening the door the 9MB
+  # cap exists to keep shut. This is a global cap — Plug.Parsers has no
+  # per-pipeline scoping once the body starts parsing — so it also
+  # raises the ceiling for every other multipart/urlencoded/json
+  # endpoint, acceptable on a self-hosted, authenticated app.
   plug FrontSeatWeb.Plugs.PreviewAwareParsers,
     parsers: [:urlencoded, :multipart, :json],
     pass: ["*/*"],
+    length: 12_000_000,
     json_decoder: Phoenix.json_library()
 
   plug Plug.MethodOverride

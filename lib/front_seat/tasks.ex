@@ -50,6 +50,7 @@ defmodule FrontSeat.Tasks do
   alias FrontSeat.Accounts.Scope
   alias FrontSeat.Agents
   alias FrontSeat.Agents.Agent
+  alias FrontSeat.Evidence
   alias FrontSeat.Finalizer
   alias FrontSeat.License
   alias FrontSeat.Projects
@@ -622,6 +623,39 @@ defmodule FrontSeat.Tasks do
   end
 
   @doc """
+  Records this run's proof-of-work status and reason (ADR-0020).
+  Written by `FrontSeat.Evidence` alone — a bare field update like
+  `put_forge_url/3`, not a workflow edge, because proof status
+  describes run output rather than board position.
+  """
+  @spec set_proof_status(Task.t(), Task.proof_status(), String.t() | nil) ::
+          {:ok, Task.t()} | {:error, Ecto.Changeset.t()}
+  def set_proof_status(%Task{} = task, status, reason) do
+    task
+    |> Ecto.Changeset.change(proof_status: status, proof_reason: reason)
+    |> Repo.update()
+    |> broadcast_board_change()
+  end
+
+  @doc """
+  Resets proof status/reason and the evidence run-credential binding
+  together (ADR-0020) — the one write both `FrontSeat.Evidence.start_run/1`
+  (a fresh `run_id`, at dispatch) and `clear_task_evidence/1` (`run_id:
+  nil`, at every teardown) share. Kept separate from `set_proof_status/3`,
+  which the agent's own mid-run status report uses and which must never
+  touch `evidence_run_id` — invalidating the run's own credential out
+  from under itself.
+  """
+  @spec reset_evidence(Task.t(), Task.proof_status(), String.t(), String.t() | nil) ::
+          {:ok, Task.t()} | {:error, Ecto.Changeset.t()}
+  def reset_evidence(%Task{} = task, status, reason, run_id) do
+    task
+    |> Ecto.Changeset.change(proof_status: status, proof_reason: reason, evidence_run_id: run_id)
+    |> Repo.update()
+    |> broadcast_board_change()
+  end
+
+  @doc """
   Hides a Done task from board queries without deleting it. Reversal stays
   technically possible (`archived_at` is just a nullable timestamp) but is
   deliberately not exposed as a context function or UI action.
@@ -654,6 +688,12 @@ defmodule FrontSeat.Tasks do
           {:ok, Task.t()} | {:error, :unauthorized | :not_deletable}
   def delete_task(scope, %Task{state: state} = task) when state in [:planning, :cancelled] do
     with :ok <- Policy.authorize(scope, :delete_task, task) do
+      # Defensive: no executor teardown runs on this path (by the time a
+      # task reaches :planning/:cancelled its context should already be
+      # gone via an earlier teardown), but nothing guarantees that, and
+      # once the row is deleted the FK cascade removes the `evidence`
+      # rows before anything can read them to delete the stored bytes.
+      Evidence.clear_task_evidence(task)
       task |> Repo.delete() |> broadcast_board_change()
     end
   end

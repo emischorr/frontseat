@@ -4,7 +4,11 @@
 endpoints](api.md). It files tasks into a project's **Planning** column and
 lists existing ones, from a terminal or from a Claude Code session. It
 cannot start, move, edit or delete tasks; that happens on the board, by a
-human.
+human. Separately, `evidence add`/`evidence set-status` let the agent report
+proof-of-work evidence from *inside* a container-executed run (ADR-0020) —
+see [Evidence](#evidence-inside-a-container-run-only) below; they use a
+different, auto-provisioned credential and need none of the configuration
+the rest of this page describes.
 
 It is one self-contained Python 3 file (3.10 or newer, standard library only)
 in [`cli/frontseat-cli`](../cli/frontseat-cli). Decision record:
@@ -157,14 +161,54 @@ https://frontseat.example.com/projects/12/tasks/43
 The request is **never retried**. A retry after a timeout could create the
 task twice, so on a timeout the CLI tells you to check `task list` first.
 
+## Evidence (inside a container run only)
+
+`evidence add` and `evidence set-status` let the agent running a
+container-executed task report proof-of-work evidence and the run's proof
+status, mid-run (ADR-0020, [`docs/api.md`](api.md#run-scoped-evidence-callback-apiv1runs-adr-0020)).
+They need **none** of the configuration above: `FRONTSEAT_URL` and
+`FRONTSEAT_TOKEN` are injected into the container's exec environment
+automatically, pointing at this instance with a per-run credential (not the
+personal access token the rest of this page uses). Outside a
+container-executed run, both commands fail — there is nothing to point them
+at by hand.
+
+### `evidence add --file PATH [--caption TEXT] [--criterion TEXT]`
+
+Attaches one screenshot or short video — `.webm`, `.png`, `.jpg`/`.jpeg`,
+up to 9MB (kept under GitHub's free-tier video attachment limit) and, for
+`.webm`, under 60s. Format and size are checked client-side against the
+same allowlist and cap the server enforces, so a bad file fails
+immediately with no network round trip; the duration cap is enforced
+server-side only (reading the WebM's own duration needs no extra
+dependency there, but isn't worth re-implementing in this CLI too), so an
+over-long clip fails after one upload with a clear, actionable error.
+Best-effort: nothing here blocks the run.
+
+```console
+$ frontseat-cli evidence add --file screenshot.png --caption "Login form validates"
+Added evidence #7: screenshot.png
+```
+
+### `evidence set-status --status provided|partial|not_applicable --reason TEXT`
+
+Records the proof status this run ends with. `--reason` is required either
+way — a one-line explanation (e.g. a backend-only change gives
+`not_applicable` with a reason, not silence).
+
+```console
+$ frontseat-cli evidence set-status --status not_applicable --reason "backend-only refactor, nothing user-visible"
+Proof status: not_applicable (backend-only refactor, nothing user-visible)
+```
+
 ## Exit codes
 
 | Code | Meaning |
 |---|---|
 | 0 | Success |
-| 1 | Other API error: invalid input (422, field errors listed), instance not set up, server error, unexpected response |
-| 2 | Usage or configuration: bad arguments, missing URL/token/project, invalid or token-bearing `.frontseat`, a redirecting URL |
-| 3 | Authentication failed (401): unknown, revoked or expired token |
+| 1 | Other API error: invalid input (422, field errors listed), instance not set up, server error, unexpected response, `container_execution_required` (403) |
+| 2 | Usage or configuration: bad arguments, missing URL/token/project, invalid or token-bearing `.frontseat`, a redirecting URL, an evidence file of the wrong type or over the size limit |
+| 3 | Authentication failed (401): unknown, revoked or expired token (also covers a missing/expired run token for `evidence`/`proof_status`) |
 | 4 | `license_required` (403): the instance's license does not include API access |
 | 5 | Not found (404): the project does not exist or you are not a member |
 | 6 | Could not reach the instance: connection refused, DNS, TLS or timeout. The message names the exact URL that was tried and the reason in plain words |

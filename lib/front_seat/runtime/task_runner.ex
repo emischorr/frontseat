@@ -31,6 +31,9 @@ defmodule FrontSeat.Runtime.TaskRunner do
   alias FrontSeat.AgentFeed
   alias FrontSeat.Agents
   alias FrontSeat.Costs
+  alias FrontSeat.Evidence
+  alias FrontSeat.Evidence.CallbackAddress
+  alias FrontSeat.Evidence.RunToken
   alias FrontSeat.Executor
   alias FrontSeat.Findings
   alias FrontSeat.Git
@@ -271,6 +274,13 @@ defmodule FrontSeat.Runtime.TaskRunner do
          {:ok, context} <- provision(task),
          :ok <- stage_images(task, context),
          task = Tasks.get_task!(task.id),
+         # Only the latest run's evidence is ever valid (ADR-0020) — this
+         # one call site covers both a fresh dispatch and a rework
+         # re-dispatch, which re-enters here with the same worktree.
+         # Also mints a fresh evidence_run_id the credential below binds
+         # to, so an earlier run's token can't authorize this one.
+         {:ok, task} <- Evidence.start_run(task),
+         context = inject_evidence_credential(task, context),
          {:ok, handle} <- driver.start_run(task, agent, context, build_prompt(task)),
          {:ok, task} <- Tasks.mark_executing(task) do
       step =
@@ -810,6 +820,29 @@ defmodule FrontSeat.Runtime.TaskRunner do
     case Executor.for_task(task).provision(task) do
       {:ok, context} -> {:ok, context}
       {:error, reason} -> {:error, {:provision, reason}}
+    end
+  end
+
+  # Only a container-eligible task gets the callback credential
+  # (ADR-0020) — mirrors the gate `FrontSeatWeb.RunAuth` re-checks
+  # server-side on every call the agent makes with it. `task` must
+  # already carry the `evidence_run_id` `Evidence.start_run/1` just
+  # minted — the token binds to it, not just the task id.
+  defp inject_evidence_credential(
+         %Task{target: target, execution_env: execution_env, evidence_run_id: run_id} = task,
+         context
+       ) do
+    if Evidence.capturable?(target, execution_env) do
+      env =
+        context.env ++
+          [
+            {"FRONTSEAT_URL", CallbackAddress.base_url()},
+            {"FRONTSEAT_TOKEN", RunToken.sign(task.id, run_id)}
+          ]
+
+      %{context | env: env}
+    else
+      context
     end
   end
 

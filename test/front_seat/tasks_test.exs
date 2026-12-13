@@ -6,6 +6,8 @@ defmodule FrontSeat.TasksTest do
   import FrontSeat.TasksFixtures
 
   alias FrontSeat.Agents
+  alias FrontSeat.Evidence
+  alias FrontSeat.EvidenceStore
   alias FrontSeat.Repo
   alias FrontSeat.Tasks
   alias FrontSeat.Tasks.TaskStateTransition
@@ -671,6 +673,29 @@ defmodule FrontSeat.TasksTest do
       assert {:ok, _} = Tasks.delete_task(admin_scope(), task)
       assert Tasks.steps(task.id) == []
       assert Tasks.reviewers(task.id) == []
+    end
+
+    test "deleting clears any leftover evidence bytes before the row cascades" do
+      project = project_fixture()
+      task = task_fixture(project.id, %{target: :repo, execution_env: :container})
+      {:ok, attachment} = Evidence.add_evidence(task, "bytes", "shot.png")
+
+      assert {:ok, _} = Tasks.delete_task(admin_scope(), task)
+
+      assert {:error, :enoent} = EvidenceStore.impl().get(attachment.storage_key)
+    end
+  end
+
+  describe "set_proof_status/3" do
+    test "persists status and reason" do
+      project = project_fixture()
+      task = task_fixture(project.id, %{target: :repo, execution_env: :container})
+
+      assert {:ok, updated} = Tasks.set_proof_status(task, :provided, "all criteria shown")
+
+      assert updated.proof_status == :provided
+      assert updated.proof_reason == "all criteria shown"
+      assert Tasks.get_task!(task.id).proof_status == :provided
     end
   end
 
